@@ -182,8 +182,9 @@ from the first step. "Set Up Tendril" runs it again.
 ## Settings
 
 "Settings" (or Ctrl , in the launcher, `tendril settings`, or the tray icon on Windows) opens a Settings window with
-tabs down the side: General (the shortcut, starting, clipboard, updates), Appearance, Layout, Search Engines and
-Quicklinks (add, edit and remove them there), and About. Everything is saved to config.toml the moment it changes.
+pages down the side: General (the shortcut, starting, updates), Appearance (themes, see-through, layout), Search
+(search engines, quicklinks and aliases), Snippets, Files, Privacy and About. Settings are saved to config.toml the
+moment they change; an engine, quicklink or snippet when you press Save. The box at the top finds a setting on any page.
 "Open Settings File" opens that file itself.
 
 ## Appearance
@@ -321,6 +322,7 @@ ui/              the window, in Slint's markup
   parts.slint    rows, the calculator card, the actions panel, the confirm dialog, keycaps
   motion.slint   the tumbling shapes, the drifting glow and the loading line
   theme.slint    colour tokens (set from Rust) and motion timings
+  settings.slint the Settings window's pages; settings-parts.slint its rows, switches, lists and theme pictures
   icons/         Tendril's own icons, outline and solid (drawn by scripts/icons.py)
 src/
   main.rs        arguments, one-instance check, picking the renderer, restarting

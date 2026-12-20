@@ -369,20 +369,29 @@ pub fn open_with(path: &Path) -> io::Result<()> {
 }
 
 /// Asks for a folder with the system's own picker, and waits for the answer: None if cancelled
-/// or there's no picker. Run it off the UI thread. `owner` is the window it belongs to, on Windows.
-pub fn pick_folder(owner: isize) -> Option<std::path::PathBuf> {
+/// or there's no picker. Run it off the UI thread. `owner` is the window it belongs to, on Windows;
+/// `start` the folder it opens in, if not where it was last.
+pub fn pick_folder(owner: isize, start: Option<&Path>) -> Option<std::path::PathBuf> {
     #[cfg(windows)]
     {
         use windows::Win32::Foundation::HWND;
         use windows::Win32::System::Com::{
             CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
         };
-        use windows::Win32::UI::Shell::{FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
+        use windows::Win32::UI::Shell::{
+            FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName,
+            SIGDN_FILESYSPATH,
+        };
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
             let options = dialog.GetOptions().ok()?;
             dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
+            if let Some(start) = start
+                && let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(&windows::core::HSTRING::from(start), None)
+            {
+                let _ = dialog.SetFolder(&folder);
+            }
             let owner = (owner != 0).then_some(HWND(owner as *mut _));
             dialog.Show(owner).ok()?;
             let name = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
@@ -394,7 +403,14 @@ pub fn pick_folder(owner: isize) -> Option<std::path::PathBuf> {
     #[cfg(target_os = "macos")]
     {
         let _ = owner;
-        let out = Command::new("osascript").args(["-e", "POSIX path of (choose folder)"]).output().ok()?;
+        let script = match start {
+            Some(start) => format!(
+                "POSIX path of (choose folder default location (POSIX file \"{}\"))",
+                start.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"")
+            ),
+            None => "POSIX path of (choose folder)".into(),
+        };
+        let out = Command::new("osascript").args(["-e", &script]).output().ok()?;
         let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
         (out.status.success() && !path.is_empty()).then(|| path.into())
     }
@@ -403,10 +419,15 @@ pub fn pick_folder(owner: isize) -> Option<std::path::PathBuf> {
         let _ = owner;
         // GNOME's picker, else KDE's.
         let home = dirs::home_dir().unwrap_or_default();
-        let tries: [(&str, Vec<&std::ffi::OsStr>); 2] = [
-            ("zenity", vec!["--file-selection".as_ref(), "--directory".as_ref()]),
-            ("kdialog", vec!["--getexistingdirectory".as_ref(), home.as_os_str()]),
-        ];
+        let at = start.unwrap_or(&home);
+        // Zenity opens inside a folder given with a slash on the end.
+        let inside = std::ffi::OsString::from(format!("--filename={}/", at.to_string_lossy()));
+        let mut zenity: Vec<&std::ffi::OsStr> = vec!["--file-selection".as_ref(), "--directory".as_ref()];
+        if start.is_some() {
+            zenity.push(&inside);
+        }
+        let tries: [(&str, Vec<&std::ffi::OsStr>); 2] =
+            [("zenity", zenity), ("kdialog", vec!["--getexistingdirectory".as_ref(), at.as_os_str()])];
         for (program, args) in tries {
             if let Ok(out) = Command::new(program).args(args).stderr(Stdio::null()).output() {
                 let path = String::from_utf8_lossy(&out.stdout).trim().to_string();

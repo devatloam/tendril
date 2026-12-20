@@ -471,7 +471,9 @@ pub enum Value<'a> {
 impl Value<'_> {
     fn literal(&self) -> String {
         match self {
-            Value::Text(t) => format!("\"{}\"", t.replace('\\', "\\\\").replace('"', "\\\"")),
+            Value::Text(t) => {
+                format!("\"{}\"", t.replace('\\', "\\\\").replace('"', "\\\"").replace('\r', "").replace('\n', "\\n").replace('\t', "\\t"))
+            }
             Value::List(items) => format!("[{}]", items.iter().map(|i| Value::Text(i).literal()).collect::<Vec<_>>().join(", ")),
             Value::Bool(b) => b.to_string(),
             Value::Number(n) => format!("{:.2}", n).trim_end_matches('0').trim_end_matches('.').to_string(),

@@ -1915,12 +1915,22 @@ impl App {
         (0..rows.row_count()).filter(|&i| rows.row_data(i).is_some_and(|r| r.kind == 4)).collect()
     }
 
-    /// When changing `key` by `delta` would switch Tendril to drawing with the GPU (Modern style,
-    /// or blur where only the GPU can see through): what to ask, and the icon to ask it with.
-    pub fn gpu_question(&self, key: &'static str, delta: i32) -> Option<(String, &'static str)> {
+    /// When changing `key` by `delta` needs asking first: switching Tendril to drawing with the GPU
+    /// (Modern style, or blur where only the GPU can see through), or finding hidden files. The
+    /// question's title, what it says, and the icon to ask it with.
+    pub fn question(&self, key: &'static str, delta: i32) -> Option<(&'static str, String, &'static str)> {
         let before = self.config.borrow().appearance.clone();
         let mut after = before.clone();
         let next = appearance::settings(&self.config.borrow()).into_iter().find(|s| s.key == key).map(|s| s.next(delta).clone());
+        if key == "hidden" && matches!(next, Some(config::Value::Bool(true))) {
+            return Some((
+                "Find hidden files?",
+                "Hidden folders, like .git, .cache and the ones apps keep their data in, often hold more files than \
+                 everything else together. Indexing can take much longer and Tendril keeps more memory in use."
+                    .into(),
+                "file",
+            ));
+        }
         match (key, next) {
             ("style", Some(config::Value::Text(v))) => after.style = v.to_string(),
             ("blur", Some(config::Value::Bool(v))) => after.blur = v,
@@ -1931,6 +1941,7 @@ impl App {
         }
         let what = if key == "style" { "The Modern style" } else { "Blur, on this system," };
         Some((
+            "Draw with the GPU?",
             format!(
                 "{what} needs Tendril to draw with your graphics card. That keeps more memory and power in use \
                  for as long as Tendril runs. If your computer feels slower afterwards, turn this back off. \
@@ -1940,11 +1951,11 @@ impl App {
         ))
     }
 
-    /// Changes a setting, asking first when the change would switch to the GPU.
+    /// Changes a setting, asking first when the change would switch to the GPU or find hidden files.
     fn change_setting(&self, key: &'static str, delta: i32) {
         let Some(ui) = self.ui.upgrade() else { return };
-        if let Some((message, icon)) = self.gpu_question(key, delta) {
-            ui.set_confirm_title("Draw with the GPU?".into());
+        if let Some((title, message, icon)) = self.question(key, delta) {
+            ui.set_confirm_title(title.into());
             ui.set_confirm_message(message.into());
             ui.set_confirm_label("Turn On".into());
             ui.set_confirm_danger(false);

@@ -300,7 +300,10 @@ fn walk(files: &Files, progress: Option<fn()>) -> (Index, bool, Vec<String>) {
         // A path that isn't valid Unicode can't be matched as text; it's left out.
         let Some(e) = entry.path().to_str().and_then(|p| Entry::new(p, dir)) else { continue };
         entries.push(e);
-        FOUND.store(entries.len(), Ordering::Relaxed);
+        // Only the index's own walk counts; `big`'s doesn't.
+        if progress.is_some() {
+            FOUND.store(entries.len(), Ordering::Relaxed);
+        }
         if files.max_files > 0 && entries.len() >= files.max_files {
             full = true;
             break;
@@ -319,6 +322,16 @@ fn walk(files: &Files, progress: Option<fn()>) -> (Index, bool, Vec<String>) {
     }
     entries.shrink_to_fit();
     (Index { entries }, full, problems)
+}
+
+/// More files and folders than this in one folder, and Settings suggests choosing folders inside it.
+pub const BIG: usize = 100_000;
+
+/// Whether a folder holds more than `BIG` files and folders, by the same rules as the index. It
+/// stops counting there, so it takes a few seconds at most. Run it off the UI thread.
+pub fn big(folder: &Path, files: &Files) -> bool {
+    let one = Files { folders: vec![folder.to_string_lossy().into()], max_files: BIG, ..files.clone() };
+    walk(&one, None).1
 }
 
 /// Lowers this thread's priority, disk included on Windows, for the rest of the walk. The thread

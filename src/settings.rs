@@ -70,6 +70,9 @@ impl FileLists {
     }
 }
 
+/// The size it opens at, in points; the same as preferred-width and -height in settings.slint.
+const OPENS_AT: (f64, f64) = (1100.0, 780.0);
+
 /// Where the window was and how big, when it was last closed: "x y width height", in pixels.
 fn place_path() -> std::path::PathBuf {
     dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("tendril").join("settings-window")
@@ -118,10 +121,6 @@ pub fn open(tab: i32) {
     with_window(|w| {
         w.set_tab(tab);
         fill(w);
-        // The size it was left at; the place is set once the system has made the window.
-        if let Some((_, _, width, height)) = place {
-            w.window().set_size(slint::PhysicalSize::new(width, height));
-        }
         if let Err(e) = w.show() {
             eprintln!("tendril: couldn't show settings: {e}");
         }
@@ -130,12 +129,24 @@ pub fn open(tab: i32) {
             if let Some(w) = weak.upgrade()
                 && let Ok(winit) = w.window().winit_window().await
             {
-                use slint::winit_030::winit::dpi::PhysicalPosition;
-                // Where it was left, if that's still on a screen (one may have been unplugged).
+                use slint::winit_030::winit::dpi::{PhysicalPosition, PhysicalSize};
+                // The size it was left at, unless that's smaller than it opens at.
+                let scale = winit.scale_factor();
+                let size = match place {
+                    Some((_, _, width, height)) if width as f64 >= OPENS_AT.0 * scale && height as f64 >= OPENS_AT.1 * scale => {
+                        let _ = winit.request_inner_size(PhysicalSize::new(width, height));
+                        PhysicalSize::new(width, height)
+                    }
+                    _ => winit.outer_size(),
+                };
+                // Where it was left, if all of it is still on a screen (one may have been unplugged).
                 let on_screen = |x: i32, y: i32| {
                     winit.available_monitors().any(|m| {
-                        let (at, size) = (m.position(), m.size());
-                        x + 40 >= at.x && x + 40 < at.x + size.width as i32 && y >= at.y && y + 20 < at.y + size.height as i32
+                        let (at, screen) = (m.position(), m.size());
+                        x >= at.x
+                            && y >= at.y
+                            && x + size.width as i32 <= at.x + screen.width as i32
+                            && y + size.height as i32 <= at.y + screen.height as i32
                     })
                 };
                 if let Some((x, y, _, _)) = place
@@ -145,7 +156,7 @@ pub fn open(tab: i32) {
                 } else if fresh && let Some(monitor) = winit.current_monitor().or_else(|| winit.primary_monitor()) {
                     // In the middle of the screen, where the system might put it anywhere. One
                     // already open stays where it is.
-                    let (at, screen, size) = (monitor.position(), monitor.size(), winit.outer_size());
+                    let (at, screen) = (monitor.position(), monitor.size());
                     let x = at.x + (screen.width as i32 - size.width as i32) / 2;
                     let y = at.y + (screen.height as i32 - size.height as i32) / 2;
                     winit.set_outer_position(PhysicalPosition::new(x, y));
@@ -393,6 +404,7 @@ const SEARCH_TAB: i32 = 99;
 
 /// One group of settings, of those of `keys` there are; None if none are.
 fn group(all: &[appearance::Setting], title: &str, keys: &[&str]) -> Option<ChoiceGroup> {
+    let mut icons = crate::icons::Icons::default();
     let choices: Vec<Choice> = keys
         .iter()
         .filter_map(|k| all.iter().find(|s| s.key == *k))
@@ -403,6 +415,7 @@ fn group(all: &[appearance::Setting], title: &str, keys: &[&str]) -> Option<Choi
                 key: s.key.into(),
                 title: s.title.into(),
                 about: s.about.as_str().into(),
+                icon: icons.builtin(s.icon),
                 labels: ModelRc::new(VecModel::from(labels)),
                 current: s.current as i32,
                 toggle,
@@ -619,6 +632,11 @@ fn wire(w: &SettingsWindow) {
     w.on_drag(|| {
         with_window(|w| {
             let _ = w.window().with_winit_window(|winit| winit.drag_window());
+        })
+    });
+    w.on_maximize(|| {
+        with_window(|w| {
+            let _ = w.window().with_winit_window(|winit| winit.set_maximized(!winit.is_maximized()));
         })
     });
     w.on_minimize(|| {

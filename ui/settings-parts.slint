@@ -7,6 +7,7 @@ export struct Choice {
     key: string,
     title: string,
     about: string,
+    icon: image,
     labels: [string],
     current: int,
     // On and Off, drawn as a switch.
@@ -71,7 +72,9 @@ export global Look {
     out property <color> field: fluent ? (Theme.dark ? #ffffff0f : #ffffffb3) : Theme.dark ? Theme.ink.with-alpha(0.05) : #ffffff;
     out property <color> field-focused: fluent ? (Theme.dark ? #1e1e1e : #ffffff) : Theme.dark ? Theme.ink.with-alpha(0.08) : #ffffff;
     out property <color> flyout: fluent ? (Theme.dark ? #2c2c2c : #f9f9f9) : Theme.raised;
-    out property <color> subtle: fluent ? (Theme.dark ? #ffffff0f : #00000009) : Theme.ink.with-alpha(0.05);
+    out property <color> subtle: fluent ? (Theme.dark ? #ffffff0f : #00000009) : Theme.ink.with-alpha(0.06);
+    // Fainter than `subtle`, under the pointer.
+    out property <color> hover: fluent ? (Theme.dark ? #ffffff09 : #00000006) : Theme.ink.with-alpha(0.035);
     out property <color> ink: fluent ? (Theme.dark ? #ffffff : #000000e4) : Theme.ink;
     out property <color> ink-2: fluent ? (Theme.dark ? #ffffffc5 : #0000009e) : Theme.ink-2;
     out property <color> ink-3: fluent ? (Theme.dark ? #ffffff87 : #00000072) : Theme.ink-3;
@@ -79,8 +82,8 @@ export global Look {
     out property <color> danger: fluent ? (Theme.dark ? #ff99a4 : #c42b1c) : Theme.red;
     out property <color> good: fluent ? (Theme.dark ? #6ccb5f : #0f7b0f) : Theme.green;
     out property <length> radius: fluent ? 4px : 6px;
-    out property <length> card-radius: fluent ? 8px : 10px;
-    out property <length> text: fluent ? 14px : 13px;
+    out property <length> card-radius: fluent ? 6px : 8px;
+    out property <length> text: 14px;
     // Segoe UI Variable on Windows 11; Windows 10 falls back to Segoe UI.
     out property <string> font: fluent ? "Segoe UI Variable Text" : "Geist";
 }
@@ -118,77 +121,27 @@ export component Switch inherits Rectangle {
     }
 }
 
-// A few choices side by side, an accent mark under the chosen one.
-export component Segmented inherits Rectangle {
-    in property <[string]> labels;
-    in property <int> current;
-    callback chosen(int);
-    height: 32px;
-    border-radius: Look.radius + 1px;
-    background: Look.subtle;
-    border-width: 1px;
-    border-color: Look.control-stroke;
-    HorizontalLayout {
-        padding: 3px;
-        spacing: 2px;
-        for label[i] in root.labels: Rectangle {
-            border-radius: Look.radius - 1px;
-            background: i == root.current ? Look.control : touch.has-hover ? Look.subtle : transparent;
-            border-width: i == root.current ? 1px : 0px;
-            border-color: Look.control-stroke;
-            HorizontalLayout {
-                padding-left: 12px;
-                padding-right: 12px;
-                Text {
-                    text: label;
-                    color: i == root.current ? Look.ink : Look.ink-2;
-                    font-size: Look.text - 1px;
-                    vertical-alignment: center;
-                    horizontal-alignment: center;
-                }
-            }
-
-            if i == root.current: Rectangle {
-                x: (parent.width - self.width) / 2;
-                y: parent.height - 4px;
-                width: 16px;
-                height: 3px;
-                border-radius: 1.5px;
-                background: Look.accent;
-            }
-
-            touch := TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
-                    root.chosen(i);
-                }
-            }
-        }
-    }
-}
-
-// Many choices: the chosen one, and the rest in a list that drops down.
+// The chosen one of several, and the rest in a list that drops down.
 export component Dropdown inherits Rectangle {
     in property <[string]> labels;
     in property <int> current;
     callback chosen(int);
-    width: 200px;
-    height: 32px;
+    min-width: 140px;
+    horizontal-stretch: 0;
+    height: 34px;
     border-radius: Look.radius;
     background: touch.pressed ? Look.control-pressed : touch.has-hover ? Look.control-hover : Look.control;
     border-width: 1px;
     border-color: Look.control-stroke;
     HorizontalLayout {
-        padding-left: 11px;
-        padding-right: 10px;
-        spacing: 8px;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 14px;
         Text {
-            horizontal-stretch: 1;
             text: root.labels[root.current];
             color: Look.ink;
             font-size: Look.text;
             vertical-alignment: center;
-            overflow: elide;
         }
 
         Path {
@@ -213,10 +166,10 @@ export component Dropdown inherits Rectangle {
     menu := PopupWindow {
         x: 0;
         y: root.height + 4px;
-        width: root.width;
+        width: max(root.width, 180px);
         Rectangle {
             background: Look.flyout;
-            border-radius: Look.card-radius;
+            border-radius: Look.card-radius + 2px;
             border-width: 1px;
             border-color: Look.card-stroke;
             drop-shadow-blur: 16px;
@@ -226,14 +179,14 @@ export component Dropdown inherits Rectangle {
                 padding: 4px;
                 spacing: 2px;
                 for label[i] in root.labels: Rectangle {
-                    height: 30px;
+                    height: 34px;
                     border-radius: Look.radius;
-                    background: item.has-hover ? Look.subtle : i == root.current ? Look.subtle : transparent;
+                    background: item.has-hover || i == root.current ? Look.subtle : transparent;
                     if i == root.current: Rectangle {
                         x: 0;
                         y: (parent.height - self.height) / 2;
                         width: 3px;
-                        height: 14px;
+                        height: 16px;
                         border-radius: 1.5px;
                         background: Look.accent;
                     }
@@ -264,10 +217,10 @@ export component Steps inherits Rectangle {
     in property <[string]> labels;
     in property <int> current;
     callback chosen(int);
-    width: 220px;
+    width: 210px;
     height: 32px;
     property <int> last: root.labels.length - 1;
-    property <length> track: root.width - 56px;
+    property <length> track: root.width - 52px;
     property <length> pad: 9px;
     property <length> knob-x: root.pad + (root.track - 2 * root.pad) * (root.last > 0 ? root.current / root.last : 0);
     Rectangle {
@@ -291,14 +244,14 @@ export component Steps inherits Rectangle {
     Rectangle {
         x: root.knob-x - self.width / 2;
         y: (root.height - self.height) / 2;
-        width: 18px;
-        height: 18px;
-        border-radius: 9px;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
         background: Look.flyout;
         border-width: 1px;
         border-color: Look.control-stroke;
         Rectangle {
-            width: drag.has-hover || drag.pressed ? 10px : 8px;
+            width: drag.has-hover || drag.pressed ? 12px : 10px;
             height: self.width;
             border-radius: self.width / 2;
             background: Look.accent;
@@ -337,8 +290,8 @@ export component Steps inherits Rectangle {
         width: root.width - root.track - 8px;
         height: root.height;
         text: root.labels[root.current];
-        color: Look.ink-2;
-        font-size: Look.text - 1px;
+        color: Look.ink;
+        font-size: Look.text;
         vertical-alignment: center;
         horizontal-alignment: right;
     }
@@ -351,8 +304,8 @@ export component Button inherits Rectangle {
     in property <bool> danger;
     in property <bool> enabled: true;
     callback clicked();
-    height: 32px;
-    min-width: 72px;
+    height: 34px;
+    min-width: 80px;
     border-radius: Look.radius;
     opacity: root.enabled ? 1 : 0.45;
     background: root.primary
@@ -361,8 +314,8 @@ export component Button inherits Rectangle {
     border-width: root.primary ? 0px : 1px;
     border-color: Look.control-stroke;
     HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
+        padding-left: 14px;
+        padding-right: 14px;
         Text {
             text: root.label;
             color: root.primary ? Look.on-accent : root.danger ? Look.danger : Look.ink;
@@ -389,19 +342,21 @@ export component Field inherits Rectangle {
     in-out property <string> text;
     // Several lines (a snippet's text).
     in property <bool> multiline;
+    // A magnifier at the end, for the search box.
+    in property <bool> search;
     callback edited(string);
     callback committed(string);
-    height: root.multiline ? 104px : 32px;
+    height: root.multiline ? 104px : 34px;
     border-radius: Look.radius;
     background: input.has-focus ? Look.field-focused : Look.field;
     border-width: 1px;
     border-color: Look.control-stroke;
     forward-focus: input;
     input := TextInput {
-        x: 10px;
-        y: root.multiline ? 7px : 0px;
-        width: parent.width - 20px;
-        height: root.multiline ? parent.height - 14px : parent.height;
+        x: 11px;
+        y: root.multiline ? 8px : 0px;
+        width: parent.width - 22px - (root.search ? 24px : 0px);
+        height: root.multiline ? parent.height - 16px : parent.height;
         vertical-alignment: root.multiline ? TextVerticalAlignment.top : TextVerticalAlignment.center;
         single-line: !root.multiline;
         wrap: root.multiline ? TextWrap.word-wrap : TextWrap.no-wrap;
@@ -424,13 +379,25 @@ export component Field inherits Rectangle {
     }
 
     if root.text == "": Text {
-        x: 10px;
-        y: root.multiline ? 7px : 0px;
+        x: 11px;
+        y: root.multiline ? 8px : 0px;
         height: root.multiline ? 20px : parent.height;
         vertical-alignment: center;
         text: root.placeholder;
         color: Look.ink-3;
         font-size: Look.text;
+    }
+
+    if root.search: Path {
+        x: parent.width - 26px;
+        y: (parent.height - self.height) / 2;
+        width: 13px;
+        height: 13px;
+        viewbox-width: 13;
+        viewbox-height: 13;
+        stroke: Look.ink-2;
+        stroke-width: 1.2px;
+        commands: "M 5.5 0.8 A 4.7 4.7 0 1 0 5.5 10.2 A 4.7 4.7 0 1 0 5.5 0.8 Z M 9 9 L 12.4 12.4";
     }
 
     // The bottom edge marks a text box: thin, or the accent while you type.
@@ -443,7 +410,7 @@ export component Field inherits Rectangle {
     }
 }
 
-// A rounded panel holding a group of rows.
+// A rounded panel holding one setting, or one entry of a list.
 export component Card inherits Rectangle {
     border-radius: Look.card-radius;
     background: Look.card;
@@ -451,12 +418,12 @@ export component Card inherits Rectangle {
     border-color: Look.card-stroke;
 }
 
-// The line between rows in a card.
 export component Divider inherits Rectangle {
     height: 1px;
     background: Look.divider;
 }
 
+// A heading over a few cards.
 export component GroupTitle inherits Text {
     color: Look.ink;
     font-size: Look.text;
@@ -466,51 +433,66 @@ export component GroupTitle inherits Text {
 // Words under a heading, saying what something is for.
 export component Note inherits Text {
     color: Look.ink-2;
-    font-size: Look.text - 1px;
+    font-size: Look.text;
     wrap: word-wrap;
 }
 
-// A setting's name and what it does, on the left of a row.
+// A setting's name and what it does, on the left of a card.
 export component Label inherits VerticalLayout {
     in property <string> title;
     in property <string> about;
     alignment: center;
-    spacing: 2px;
+    spacing: 1px;
     horizontal-stretch: 1;
     Text {
         text: root.title;
         color: Look.ink;
         font-size: Look.text;
+        wrap: word-wrap;
     }
 
     if root.about != "": Text {
         text: root.about;
-        color: Look.ink-2;
-        font-size: Look.text - 2px;
-        overflow: elide;
+        color: Look.ink-3;
+        font-size: 12px;
+        wrap: word-wrap;
     }
 }
 
-// One setting: its name on the left, its control on the right. The control fits the choices: a
-// switch for On and Off, side by side for a few, a slider for opacity, a list for many.
-export component ChoiceRow inherits Rectangle {
+// The icon at the start of a card.
+export component CardIcon inherits Rectangle {
+    in property <image> source;
+    width: 20px;
+    // Layouts put a fixed-size item at the top, so it centres itself in its column.
+    Image {
+        y: (parent.height - self.height) / 2;
+        width: 20px;
+        height: 20px;
+        source: root.source;
+        colorize: Look.ink;
+        image-fit: contain;
+    }
+}
+
+// One setting in its own card: its icon, name and what it does, and its control on the right. A
+// switch for On and Off, a slider for opacity, a list for the rest.
+export component ChoiceRow inherits Card {
     in property <Choice> data;
     callback chosen(int);
-    height: 62px;
+    min-height: 68px;
     HorizontalLayout {
         padding-left: 16px;
         padding-right: 16px;
-        spacing: 16px;
+        padding-top: 14px;
+        padding-bottom: 14px;
+        spacing: 14px;
+        CardIcon {
+            source: root.data.icon;
+        }
+
         Label {
             title: root.data.title;
             about: root.data.about;
-        }
-
-        if root.data.toggle: Text {
-            text: root.data.current == 0 ? "On" : "Off";
-            color: Look.ink-2;
-            font-size: Look.text;
-            vertical-alignment: center;
         }
 
         VerticalLayout {
@@ -528,14 +510,7 @@ export component ChoiceRow inherits Rectangle {
                     root.chosen(i);
                 }
             }
-            if !root.data.toggle && root.data.key != "opacity" && root.data.labels.length <= 3: Segmented {
-                labels: root.data.labels;
-                current: root.data.current;
-                chosen(i) => {
-                    root.chosen(i);
-                }
-            }
-            if !root.data.toggle && root.data.key != "opacity" && root.data.labels.length > 3: Dropdown {
+            if !root.data.toggle && root.data.key != "opacity": Dropdown {
                 labels: root.data.labels;
                 current: root.data.current;
                 chosen(i) => {
@@ -546,27 +521,22 @@ export component ChoiceRow inherits Rectangle {
     }
 }
 
-// Groups of settings, each under its title in one card.
+// Groups of settings, each under its title, a card apiece.
 export component Groups inherits VerticalLayout {
     in property <[ChoiceGroup]> groups;
     callback chosen(string, int);
-    spacing: 24px;
+    spacing: 18px;
     for group in root.groups: VerticalLayout {
-        spacing: 8px;
+        spacing: 3px;
         if group.title != "": GroupTitle {
+            height: 27px;
+            vertical-alignment: top;
             text: group.title;
         }
-        Card {
-            VerticalLayout {
-                for choice[i] in group.choices: VerticalLayout {
-                    if i > 0: Divider { }
-                    ChoiceRow {
-                        data: choice;
-                        chosen(index) => {
-                            root.chosen(choice.key, index);
-                        }
-                    }
-                }
+        for choice in group.choices: ChoiceRow {
+            data: choice;
+            chosen(index) => {
+                root.chosen(choice.key, index);
             }
         }
     }
@@ -578,9 +548,9 @@ export component SwatchTile inherits Rectangle {
     in property <bool> chosen;
     callback picked();
     VerticalLayout {
-        spacing: 6px;
+        spacing: 8px;
         Rectangle {
-            height: 72px;
+            height: 84px;
             border-radius: Look.card-radius;
             border-width: root.chosen ? 2px : 1px;
             border-color: root.chosen ? Look.accent : touch.has-hover ? Look.strong-stroke : Look.card-stroke;
@@ -597,10 +567,10 @@ export component SwatchTile inherits Rectangle {
             }
             // The list, with its search bar and a selected row.
             Rectangle {
-                x: 12px;
-                y: 12px;
-                width: parent.width - 24px;
-                height: parent.height - 24px;
+                x: 14px;
+                y: 14px;
+                width: parent.width - 28px;
+                height: parent.height - 28px;
                 border-radius: 5px;
                 background: root.swatch.panel;
                 if root.swatch.split: Rectangle {
@@ -612,7 +582,7 @@ export component SwatchTile inherits Rectangle {
                 }
                 Rectangle {
                     x: 8px;
-                    y: 7px;
+                    y: 8px;
                     width: parent.width * 0.4;
                     height: 4px;
                     border-radius: 2px;
@@ -621,23 +591,23 @@ export component SwatchTile inherits Rectangle {
 
                 Rectangle {
                     x: 5px;
-                    y: 18px;
+                    y: 20px;
                     width: parent.width - 10px;
-                    height: 10px;
+                    height: 12px;
                     border-radius: 3px;
                     background: (root.swatch.split ? root.swatch.ink-2 : root.swatch.ink).with-alpha(0.12);
                     Rectangle {
                         x: 4px;
-                        width: 4px;
-                        height: 4px;
-                        border-radius: 2px;
+                        width: 5px;
+                        height: 5px;
+                        border-radius: 2.5px;
                         background: root.swatch.accent;
                     }
                 }
 
                 Rectangle {
                     x: 8px;
-                    y: 33px;
+                    y: 39px;
                     width: parent.width * 0.55;
                     height: 3px;
                     border-radius: 1.5px;
@@ -669,9 +639,9 @@ export component SwatchGrid inherits Rectangle {
     in property <int> current;
     callback picked(int);
     property <length> gap: 12px;
-    property <int> columns: Math.max(1, Math.floor((root.width + root.gap) / (132px + root.gap)));
+    property <int> columns: Math.max(1, Math.floor((root.width + root.gap) / (150px + root.gap)));
     property <length> tile-width: (root.width - (root.columns - 1) * root.gap) / root.columns;
-    property <length> tile-height: 96px;
+    property <length> tile-height: 112px;
     height: Math.ceil(root.swatches.length / root.columns) * (root.tile-height + root.gap) - root.gap;
     for swatch[i] in root.swatches: SwatchTile {
         x: Math.mod(i, root.columns) * (root.tile-width + root.gap);
@@ -822,10 +792,11 @@ component EntryEditor inherits VerticalLayout {
     }
 }
 
-// A list of entries in one card: each a row you click to change. Add makes a new one, open to be
+// A list of entries, a card apiece: each one you click to change. Add makes a new one, open to be
 // filled in. Nothing is saved until Save.
 export component EntryList inherits VerticalLayout {
     in property <[Entry]> entries;
+    in property <image> icon;
     in property <string> name-label;
     in property <string> name-placeholder;
     in property <string> keyword-label;
@@ -843,104 +814,107 @@ export component EntryList inherits VerticalLayout {
     callback added();
     callback removed(int);
     callback cancelled(int);
-    spacing: 8px;
-    if root.entries.length == 0: Note {
-        text: root.empty;
+    spacing: 4px;
+    if root.entries.length == 0: Card {
+        HorizontalLayout {
+            padding: 16px;
+            Note {
+                text: root.empty;
+            }
+        }
     }
-    if root.entries.length > 0: Card {
+    for entry[i] in root.entries: Card {
+        background: root.editing != i && row.has-hover ? Look.control-hover : Look.card;
+        // Behind the fields, so the editor gets its own clicks.
+        row := TouchArea {
+            enabled: root.editing != i;
+            mouse-cursor: root.editing != i ? MouseCursor.pointer : MouseCursor.default;
+            clicked => {
+                if root.editing >= 0 {
+                    root.cancelled(root.editing);
+                }
+                root.problem = "";
+                root.editing = i;
+            }
+        }
+
         VerticalLayout {
-            for entry[i] in root.entries: VerticalLayout {
-                if i > 0: Divider { }
-                if root.editing != i: Rectangle {
-                    height: 56px;
-                    background: row.has-hover ? Look.subtle : transparent;
+            if root.editing != i: HorizontalLayout {
+                min-height: 64px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 14px;
+                CardIcon {
+                    source: root.icon;
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    horizontal-stretch: 1;
                     HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 16px;
-                        spacing: 10px;
-                        VerticalLayout {
-                            alignment: center;
-                            spacing: 2px;
-                            horizontal-stretch: 1;
-                            HorizontalLayout {
-                                spacing: 8px;
-                                alignment: start;
-                                Text {
-                                    text: entry.name == "" ? "Untitled" : entry.name;
-                                    color: entry.name == "" ? Look.ink-3 : Look.ink;
-                                    font-size: Look.text;
-                                    vertical-alignment: center;
-                                }
-
-                                if entry.keyword != "": VerticalLayout {
-                                    alignment: center;
-                                    Chip {
-                                        label: entry.keyword;
-                                    }
-                                }
-                            }
-
-                            Text {
-                                text: entry.url;
-                                color: Look.ink-2;
-                                font-size: Look.text - 2px;
-                                overflow: elide;
-                            }
+                        spacing: 8px;
+                        alignment: start;
+                        Text {
+                            text: entry.name == "" ? "Untitled" : entry.name;
+                            color: entry.name == "" ? Look.ink-3 : Look.ink;
+                            font-size: Look.text;
+                            vertical-alignment: center;
                         }
 
-                        Path {
-                            width: 6px;
-                            height: 10px;
-                            y: (parent.height - self.height) / 2;
-                            viewbox-width: 6;
-                            viewbox-height: 10;
-                            stroke: Look.ink-3;
-                            stroke-width: 1.2px;
-                            commands: "M 1 1 L 5 5 L 1 9";
+                        if entry.keyword != "": VerticalLayout {
+                            alignment: center;
+                            Chip {
+                                label: entry.keyword;
+                            }
                         }
                     }
 
-                    row := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            if root.editing >= 0 {
-                                root.cancelled(root.editing);
-                            }
-                            root.problem = "";
-                            root.editing = i;
-                        }
+                    Text {
+                        text: entry.url;
+                        color: Look.ink-2;
+                        font-size: 12px;
+                        overflow: elide;
                     }
                 }
-                if root.editing == i: Rectangle {
-                    background: Look.subtle;
-                    EntryEditor {
-                        entry: entry;
-                        name-label: root.name-label;
-                        name-placeholder: root.name-placeholder;
-                        keyword-label: root.keyword-label;
-                        value-label: root.value-label;
-                        value-placeholder: root.value-placeholder;
-                        hint: root.hint;
-                        multiline: root.multiline;
-                        problem <=> root.problem;
-                        save(name, keyword, value) => {
-                            let problem = root.saved(i, name, keyword, value);
-                            if problem == "" {
-                                root.editing = -1;
-                            }
-                            return problem;
-                        }
-                        cancel => {
-                            root.cancelled(i);
-                            root.problem = "";
-                            root.editing = -1;
-                        }
-                        remove => {
-                            root.removed(i);
-                            root.problem = "";
-                            root.editing = -1;
-                        }
+
+                Path {
+                    width: 6px;
+                    height: 10px;
+                    y: (parent.height - self.height) / 2;
+                    viewbox-width: 6;
+                    viewbox-height: 10;
+                    stroke: Look.ink-2;
+                    stroke-width: 1.2px;
+                    commands: "M 1 1 L 5 5 L 1 9";
+                }
+            }
+            if root.editing == i: EntryEditor {
+                entry: entry;
+                name-label: root.name-label;
+                name-placeholder: root.name-placeholder;
+                keyword-label: root.keyword-label;
+                value-label: root.value-label;
+                value-placeholder: root.value-placeholder;
+                hint: root.hint;
+                multiline: root.multiline;
+                problem <=> root.problem;
+                save(name, keyword, value) => {
+                    let problem = root.saved(i, name, keyword, value);
+                    if problem == "" {
+                        root.editing = -1;
                     }
+                    return problem;
+                }
+                cancel => {
+                    root.cancelled(i);
+                    root.problem = "";
+                    root.editing = -1;
+                }
+                remove => {
+                    root.removed(i);
+                    root.problem = "";
+                    root.editing = -1;
                 }
             }
         }
@@ -948,6 +922,7 @@ export component EntryList inherits VerticalLayout {
 
     if root.add-label != "": HorizontalLayout {
         alignment: start;
+        padding-top: 8px;
         Button {
             label: root.add-label;
             clicked => {
@@ -962,12 +937,13 @@ export component EntryList inherits VerticalLayout {
     }
 }
 
-// A list of one-line entries, each its own text box: folders, patterns. Saved when you press
-// Enter or leave the box.
+// A list of one-line entries, each its own text box in its own card: folders, patterns. Saved
+// when you press Enter or leave the box.
 export component TextList inherits VerticalLayout {
     in property <string> title;
     in property <string> about;
     in property <[string]> entries;
+    in property <image> icon;
     in property <string> placeholder;
     in property <string> add-label;
     // A button before Add, for the system's folder picker; none when empty.
@@ -976,38 +952,42 @@ export component TextList inherits VerticalLayout {
     callback add();
     callback browse();
     callback remove(int);
-    spacing: 8px;
+    spacing: 4px;
     GroupTitle {
         text: root.title;
     }
 
     Note {
         text: root.about;
+        font-size: 12px;
     }
 
-    if root.entries.length > 0: Card {
-        VerticalLayout {
-            for entry[i] in root.entries: VerticalLayout {
-                if i > 0: Divider { }
-                HorizontalLayout {
-                    padding: 10px;
-                    padding-left: 12px;
-                    spacing: 8px;
-                    Field {
-                        horizontal-stretch: 1;
-                        text: entry;
-                        placeholder: root.placeholder;
-                        committed(t) => {
-                            root.committed(i, t);
-                        }
-                    }
+    Rectangle {
+        height: 6px;
+    }
 
-                    Button {
-                        label: "Remove";
-                        clicked => {
-                            root.remove(i);
-                        }
-                    }
+    for entry[i] in root.entries: Card {
+        HorizontalLayout {
+            padding: 12px;
+            padding-left: 16px;
+            spacing: 14px;
+            CardIcon {
+                source: root.icon;
+            }
+
+            Field {
+                horizontal-stretch: 1;
+                text: entry;
+                placeholder: root.placeholder;
+                committed(t) => {
+                    root.committed(i, t);
+                }
+            }
+
+            Button {
+                label: "Remove";
+                clicked => {
+                    root.remove(i);
                 }
             }
         }
@@ -1016,6 +996,7 @@ export component TextList inherits VerticalLayout {
     HorizontalLayout {
         alignment: start;
         spacing: 8px;
+        padding-top: 8px;
         if root.browse-label != "": Button {
             label: root.browse-label;
             primary: true;
@@ -1032,20 +1013,22 @@ export component TextList inherits VerticalLayout {
     }
 }
 
-// A heading that shows or hides what's under it: for settings most people never need.
-export component Disclosure inherits Rectangle {
+// A card that shows or hides what's under it: for settings most people never need.
+export component Disclosure inherits Card {
     in property <string> title;
     in property <string> about;
+    in property <image> icon;
     in-out property <bool> open;
-    height: 56px;
-    border-radius: Look.card-radius;
+    min-height: 68px;
     background: touch.has-hover ? Look.control-hover : Look.card;
-    border-width: 1px;
-    border-color: Look.card-stroke;
     HorizontalLayout {
         padding-left: 16px;
-        padding-right: 16px;
-        spacing: 12px;
+        padding-right: 20px;
+        spacing: 14px;
+        CardIcon {
+            source: root.icon;
+        }
+
         Label {
             title: root.title;
             about: root.about;
@@ -1071,33 +1054,35 @@ export component Disclosure inherits Rectangle {
     }
 }
 
-// A page in the list down the side.
+// A page in the list down the side; only its icon when the list is folded.
 export component NavItem inherits Rectangle {
     in property <string> label;
     in property <image> icon;
     in property <bool> selected;
+    in property <bool> folded;
     callback clicked();
-    height: 36px;
+    height: 40px;
     border-radius: Look.radius;
-    background: root.selected ? Look.subtle : touch.has-hover ? Look.subtle.with-alpha(0.6) : transparent;
-    HorizontalLayout {
-        padding-left: 14px;
-        spacing: 12px;
-        Image {
-            width: 16px;
-            height: 16px;
-            y: (parent.height - self.height) / 2;
-            source: root.icon;
-            colorize: root.selected ? Look.ink : Look.ink-2;
-            image-fit: contain;
-        }
+    background: root.selected ? Look.subtle : touch.has-hover ? Look.hover : transparent;
+    Image {
+        x: 14px;
+        y: (parent.height - self.height) / 2;
+        width: 16px;
+        height: 16px;
+        source: root.icon;
+        colorize: Look.ink;
+        image-fit: contain;
+    }
 
-        Text {
-            text: root.label;
-            color: root.selected ? Look.ink : Look.ink-2;
-            font-size: Look.text;
-            vertical-alignment: center;
-        }
+    if !root.folded: Text {
+        x: 46px;
+        width: parent.width - 54px;
+        height: parent.height;
+        text: root.label;
+        color: Look.ink;
+        font-size: Look.text;
+        vertical-alignment: center;
+        overflow: elide;
     }
 
     // The page you're on, marked with a pill of the accent.
@@ -1117,23 +1102,49 @@ export component NavItem inherits Rectangle {
     }
 }
 
-// Minimise or close, at the top right, where the system draws no title bar: red under the pointer
-// for close.
+// The three lines that fold the side list down to its icons, and out again.
+export component Fold inherits Rectangle {
+    callback clicked();
+    height: 40px;
+    width: 44px;
+    border-radius: Look.radius;
+    background: touch.has-hover ? Look.hover : transparent;
+    Path {
+        x: 14px;
+        width: 16px;
+        height: 12px;
+        viewbox-width: 16;
+        viewbox-height: 12;
+        stroke: Look.ink;
+        stroke-width: 1.1px;
+        commands: "M 0 1 L 16 1 M 0 6 L 16 6 M 0 11 L 16 11";
+    }
+
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// Minimise, maximise or close, at the top right, where the system draws no title bar: red under
+// the pointer for close.
 export component CaptionButton inherits Rectangle {
-    in property <bool> close;
+    // "min", "max" or "close".
+    in property <string> kind;
     callback clicked();
     width: 46px;
-    height: 32px;
-    background: touch.has-hover ? (root.close ? #c42b1c : Look.subtle) : transparent;
+    height: 48px;
+    background: touch.has-hover ? (root.kind == "close" ? #c42b1c : Look.subtle) : transparent;
     animate background { duration: 90ms; }
     Path {
         width: 10px;
         height: 10px;
         viewbox-width: 10;
         viewbox-height: 10;
-        stroke: touch.has-hover && root.close ? white : Look.ink;
+        stroke: touch.has-hover && root.kind == "close" ? white : Look.ink;
         stroke-width: 1px;
-        commands: root.close ? "M 0 0 L 10 10 M 10 0 L 0 10" : "M 0 5 L 10 5";
+        commands: root.kind == "close" ? "M 0 0 L 10 10 M 10 0 L 0 10" : root.kind == "max" ? "M 0.5 0.5 L 9.5 0.5 L 9.5 9.5 L 0.5 9.5 Z" : "M 0 5 L 10 5";
     }
 
     touch := TouchArea {

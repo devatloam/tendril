@@ -1,4 +1,4 @@
-// Tendril's Settings window: pages down the side, each setting a row with its control on the
+// Tendril's Settings window: pages down the side, each setting a card with its control on the
 // right, saved the moment it changes; lists are changed one entry at a time and saved with Save.
 // Made when it's opened and gone when it's closed (settings.rs), so it costs nothing the rest of
 // the time. The pieces are in settings-parts.slint.
@@ -6,8 +6,8 @@
 import { Theme } from "theme.slint";
 import { Keycap, ConfirmDialog } from "parts.slint";
 import {
-    Choice, ChoiceGroup, Entry, Stored, Swatch, Look, Button, Field, Card, Divider, GroupTitle, Note, Label, Groups,
-    SwatchGrid, EntryList, TextList, Disclosure, NavItem, CaptionButton, Grip,
+    Choice, ChoiceGroup, Entry, Stored, Swatch, Look, Button, Field, Card, CardIcon, GroupTitle, Note, Label, Groups,
+    SwatchGrid, EntryList, TextList, Disclosure, NavItem, Fold, CaptionButton, Grip,
 } from "settings-parts.slint";
 
 export { Choice, ChoiceGroup, Entry, Stored, Swatch, Look }
@@ -66,29 +66,51 @@ export global Prefs {
 }
 
 component Page inherits VerticalLayout {
-    spacing: 28px;
+    spacing: 18px;
     alignment: start;
 }
 
+// A heading and the cards under it.
 component Section inherits VerticalLayout {
-    spacing: 8px;
+    spacing: 3px;
+}
+
+component Heading inherits GroupTitle {
+    height: 27px;
+    vertical-alignment: top;
+}
+
+// Words in a card of their own.
+component NoteCard inherits Card {
+    in property <string> text;
+    HorizontalLayout {
+        padding: 16px;
+        Note {
+            text: root.text;
+            color: Look.ink;
+        }
+    }
 }
 
 component GeneralPage inherits Page {
     Section {
-        GroupTitle {
+        Heading {
             text: "Shortcut";
         }
 
         Card {
+            min-height: 68px;
             HorizontalLayout {
-                height: 66px;
                 padding-left: 16px;
                 padding-right: 16px;
-                spacing: 12px;
+                spacing: 14px;
+                CardIcon {
+                    source: @image-url("icons/tendril.svg");
+                }
+
                 VerticalLayout {
                     alignment: center;
-                    spacing: 2px;
+                    spacing: 1px;
                     horizontal-stretch: 1;
                     Text {
                         text: "Open Tendril with";
@@ -99,7 +121,7 @@ component GeneralPage inherits Page {
                     Text {
                         text: Prefs.recording ? "Press the keys you'd like. Esc stops." : Prefs.shortcut-note;
                         color: Prefs.shortcut-ok || Prefs.recording ? Look.ink-2 : Look.danger;
-                        font-size: Look.text - 2px;
+                        font-size: 12px;
                         overflow: elide;
                     }
                 }
@@ -145,13 +167,18 @@ component GeneralPage inherits Page {
 
 component AppearancePage inherits Page {
     Section {
-        GroupTitle {
+        Heading {
             text: "Theme";
         }
 
         if Look.fluent: Note {
             text: "Tendril takes Windows' own greys and accent, so here a theme picks light or dark.";
+            font-size: 12px;
         }
+        Rectangle {
+            height: 6px;
+        }
+
         SwatchGrid {
             swatches: Prefs.themes;
             current: Prefs.theme;
@@ -178,16 +205,22 @@ component AppearancePage inherits Page {
 
 component SearchPage inherits Page {
     Section {
-        GroupTitle {
+        Heading {
             text: "Search engines";
         }
 
         Note {
             text: "Offered under your results, as Search Google and the like. The one you pick most comes first.";
+            font-size: 12px;
+        }
+
+        Rectangle {
+            height: 6px;
         }
 
         EntryList {
             entries: Prefs.engines;
+            icon: @image-url("icons/globe.svg");
             name-label: "Name";
             name-placeholder: "Google";
             value-label: "Address";
@@ -211,16 +244,22 @@ component SearchPage inherits Page {
     }
 
     Section {
-        GroupTitle {
+        Heading {
             text: "Quicklinks";
         }
 
         Note {
             text: "A page, folder or file you open by name. With {query} in its address, type its keyword and some words to fill them in: gh bluejutzu/tendril.";
+            font-size: 12px;
+        }
+
+        Rectangle {
+            height: 6px;
         }
 
         EntryList {
             entries: Prefs.links;
+            icon: @image-url("icons/link.svg");
             name-label: "Name";
             name-placeholder: "GitHub repository";
             keyword-label: "Keyword";
@@ -245,16 +284,22 @@ component SearchPage inherits Page {
     }
 
     Section {
-        GroupTitle {
+        Heading {
             text: "Aliases";
         }
 
         Note {
             text: "Your own word for an app, command, snippet or quicklink: type it and that comes first. To add one, select something in Tendril, press Ctrl K and choose Set Alias.";
+            font-size: 12px;
+        }
+
+        Rectangle {
+            height: 6px;
         }
 
         EntryList {
             entries: Prefs.aliases;
+            icon: @image-url("icons/star.svg");
             name-label: "Word";
             name-placeholder: "ps";
             empty: "None yet.";
@@ -277,8 +322,13 @@ component SnippetsPage inherits Page {
             text: "Text you paste by finding it by name or keyword. {date}, {time} and {clipboard} are filled in as it's pasted.";
         }
 
+        Rectangle {
+            height: 10px;
+        }
+
         EntryList {
             entries: Prefs.snippets;
+            icon: @image-url("icons/copy.svg");
             name-label: "Name";
             name-placeholder: "Sign-off";
             keyword-label: "Keyword";
@@ -306,11 +356,15 @@ component SnippetsPage inherits Page {
 component FilesPage inherits Page {
     property <bool> advanced;
     Card {
+        min-height: 68px;
         HorizontalLayout {
-            height: 66px;
             padding-left: 16px;
             padding-right: 16px;
-            spacing: 12px;
+            spacing: 14px;
+            CardIcon {
+                source: @image-url("icons/refresh.svg");
+            }
+
             Label {
                 title: "Index";
                 about: Prefs.files-status;
@@ -339,6 +393,7 @@ component FilesPage inherits Page {
         title: "Folders";
         about: Prefs.folders.length == 0 ? "None listed, so your usual folders are looked through: Desktop, Documents, Downloads, Pictures, Music and Videos." : "Looked through, and the folders inside them.";
         entries: Prefs.folders;
+        icon: @image-url("icons/folder.svg");
         placeholder: "~/Projects or D:/Work";
         browse-label: "Choose Folder…";
         add-label: "Type a Path";
@@ -360,16 +415,18 @@ component FilesPage inherits Page {
         Disclosure {
             title: "Patterns";
             about: "Only some kinds of file, or folders left out by name or pattern";
+            icon: @image-url("icons/file.svg");
             open <=> root.advanced;
         }
 
         if root.advanced: VerticalLayout {
-            spacing: 24px;
-            padding-top: 12px;
+            spacing: 28px;
+            padding-top: 20px;
             TextList {
                 title: "Left out";
                 about: "Written like a .gitignore line: node_modules is any file or folder by that name, *.log any name ending so, ~/Downloads/old that one folder.";
                 entries: Prefs.exclude;
+                icon: @image-url("icons/file.svg");
                 placeholder: "node_modules";
                 add-label: "Add Pattern";
                 committed(i, t) => {
@@ -387,6 +444,7 @@ component FilesPage inherits Page {
                 title: "Only these files";
                 about: "Also like a .gitignore line, such as *.pdf. With none, every file is found. Folders are always found.";
                 entries: Prefs.include;
+                icon: @image-url("icons/file.svg");
                 placeholder: "*.pdf";
                 add-label: "Add Pattern";
                 committed(i, t) => {
@@ -404,6 +462,7 @@ component FilesPage inherits Page {
                 title: "Left out by regular expression";
                 about: "Matched against the whole path, written with / between folders on every system.";
                 entries: Prefs.exclude-regex;
+                icon: @image-url("icons/file.svg");
                 placeholder: "/build/";
                 add-label: "Add Expression";
                 committed(i, t) => {
@@ -428,7 +487,7 @@ component PrivacyPage inherits Page {
     if Prefs.data-note != "": Text {
         text: Prefs.data-note;
         color: Look.good;
-        font-size: Look.text - 1px;
+        font-size: Look.text;
         wrap: word-wrap;
     }
 
@@ -440,67 +499,74 @@ component PrivacyPage inherits Page {
     }
 
     Section {
-        GroupTitle {
+        Heading {
             text: "On this computer";
         }
 
-        Card {
-            VerticalLayout {
-                for item[i] in Prefs.stored: VerticalLayout {
-                    if i > 0: Divider { }
+        for item in Prefs.stored: Card {
+            min-height: 68px;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                spacing: 14px;
+                CardIcon {
+                    source: item.key == "ranking" ? @image-url("icons/star.svg")
+                        : item.key == "settings" ? @image-url("icons/settings.svg")
+                        : item.key == "clipboard" ? @image-url("icons/clipboard.svg")
+                        : item.key == "files" ? @image-url("icons/folder.svg")
+                        : item.key == "apps" ? @image-url("icons/app.svg")
+                        : item.key == "icons" ? @image-url("icons/globe.svg")
+                        : @image-url("icons/file.svg");
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    spacing: 1px;
                     HorizontalLayout {
-                        padding: 14px;
-                        padding-left: 16px;
-                        padding-right: 16px;
                         spacing: 8px;
-                        VerticalLayout {
-                            alignment: center;
-                            horizontal-stretch: 1;
-                            spacing: 2px;
-                            HorizontalLayout {
-                                spacing: 8px;
-                                alignment: start;
-                                Text {
-                                    text: item.title;
-                                    color: Look.ink;
-                                    font-size: Look.text;
-                                }
-
-                                Text {
-                                    text: item.size;
-                                    color: Look.ink-3;
-                                    font-size: Look.text - 2px;
-                                    vertical-alignment: center;
-                                }
-                            }
-
-                            Text {
-                                text: item.about;
-                                color: Look.ink-2;
-                                font-size: Look.text - 2px;
-                                wrap: word-wrap;
-                            }
+                        alignment: start;
+                        Text {
+                            text: item.title;
+                            color: Look.ink;
+                            font-size: Look.text;
                         }
 
-                        VerticalLayout {
-                            alignment: center;
-                            Button {
-                                label: "Show";
-                                clicked => {
-                                    Prefs.data-show(item.key);
-                                }
-                            }
+                        Text {
+                            text: item.size;
+                            color: Look.ink-3;
+                            font-size: 12px;
+                            vertical-alignment: center;
                         }
+                    }
 
-                        if item.action != "": VerticalLayout {
-                            alignment: center;
-                            Button {
-                                label: item.action;
-                                danger: true;
-                                clicked => {
-                                    Prefs.data-delete(item.key);
-                                }
-                            }
+                    Text {
+                        text: item.about;
+                        color: Look.ink-2;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Button {
+                        label: "Show";
+                        clicked => {
+                            Prefs.data-show(item.key);
+                        }
+                    }
+                }
+
+                if item.action != "": VerticalLayout {
+                    alignment: center;
+                    Button {
+                        label: item.action;
+                        danger: true;
+                        clicked => {
+                            Prefs.data-delete(item.key);
                         }
                     }
                 }
@@ -509,6 +575,7 @@ component PrivacyPage inherits Page {
 
         HorizontalLayout {
             alignment: start;
+            padding-top: 8px;
             Button {
                 label: "Delete Everything but Settings";
                 danger: true;
@@ -520,109 +587,117 @@ component PrivacyPage inherits Page {
     }
 
     Section {
-        GroupTitle {
+        Heading {
             text: "How results are ordered";
         }
 
-        Card {
+        NoteCard {
+            text: "Names that start with what you typed come first, then names that contain it. Then what you open more often moves up, and older habits fade over a few weeks. What you picked the last time you typed exactly the same thing goes straight to the top, and your aliases always come first.";
+        }
+
+        NoteCard {
+            text: "Files are ordered by name the same way, then by shorter paths; ones you opened lately from Tendril come first.";
+        }
+    }
+
+    Section {
+        Heading {
+            text: "What goes online";
+        }
+
+        NoteCard {
+            text: "Updates: every six hours while Tendril runs, GitHub is asked for the newest version. Turn Updates off in General and nothing is asked.";
+        }
+
+        NoteCard {
+            text: "Website icons: each quicklink's own site is asked once for its icon, and no other site hears about it. Turn them off above and none are fetched.";
+        }
+
+        NoteCard {
+            text: "Searches and links open in your browser. What you type in Tendril, your files and your clipboard never leave this computer.";
+        }
+    }
+}
+
+component AboutPage inherits Page {
+    Card {
+        HorizontalLayout {
+            padding: 20px;
+            spacing: 20px;
+            // The mark, drawn from its SVG so it's sharp at any scale.
+            Image {
+                width: 56px;
+                height: 56px;
+                source: @image-url("../assets/tendril.svg");
+            }
+
             VerticalLayout {
-                padding: 16px;
-                spacing: 10px;
-                Note {
-                    text: "Names that start with what you typed come first, then names that contain it. Then what you open more often moves up, and older habits fade over a few weeks. What you picked the last time you typed exactly the same thing goes straight to the top, and your aliases always come first.";
+                alignment: center;
+                spacing: 2px;
+                horizontal-stretch: 1;
+                Text {
+                    text: "Tendril";
                     color: Look.ink;
+                    font-size: 20px;
+                    font-weight: 600;
                 }
 
-                Note {
-                    text: "Files are ordered by name the same way, then by shorter paths; ones you opened lately from Tendril come first.";
-                    color: Look.ink;
+                Text {
+                    text: "Version " + Prefs.version;
+                    color: Look.ink-2;
+                    font-size: 12px;
+                }
+
+                if Prefs.update-note != "": Text {
+                    text: Prefs.update-note;
+                    color: Look.ink-2;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    label: "Check for Updates";
+                    clicked => {
+                        Prefs.check-updates();
+                    }
                 }
             }
         }
     }
 
     Section {
-        GroupTitle {
-            text: "What goes online";
+        NoteCard {
+            text: "A keyboard launcher. No web views, no tracking. Made by Loam, alongside Blight. GPL-3.0.";
         }
 
         Card {
-            VerticalLayout {
-                padding: 16px;
-                spacing: 10px;
-                Note {
-                    text: "Updates: every six hours while Tendril runs, GitHub is asked for the newest version. Turn Updates off in General and nothing is asked.";
-                    color: Look.ink;
+            min-height: 68px;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 14px;
+                CardIcon {
+                    source: @image-url("icons/file.svg");
                 }
 
-                Note {
-                    text: "Website icons: each quicklink's own site is asked once for its icon, and no other site hears about it. Turn them off above and none are fetched.";
-                    color: Look.ink;
+                Label {
+                    title: "Settings file";
+                    about: "Everything here, as text you can edit";
                 }
 
-                Note {
-                    text: "Searches and links open in your browser. What you type in Tendril, your files and your clipboard never leave this computer.";
+                VerticalLayout {
+                    alignment: center;
+                    Button {
+                        label: "Open";
+                        clicked => {
+                            Prefs.open-file();
+                        }
+                    }
                 }
             }
-        }
-    }
-}
-
-component AboutPage inherits Page {
-    HorizontalLayout {
-        spacing: 16px;
-        alignment: start;
-        // The mark, drawn from its SVG so it's sharp at any scale.
-        Image {
-            width: 64px;
-            height: 64px;
-            source: @image-url("../assets/tendril.svg");
-        }
-
-        VerticalLayout {
-            alignment: center;
-            spacing: 4px;
-            Text {
-                text: "Tendril";
-                color: Look.ink;
-                font-size: 18px;
-                font-weight: 600;
-            }
-
-            Text {
-                text: "Version " + Prefs.version;
-                color: Look.ink-2;
-                font-size: Look.text - 1px;
-            }
-        }
-    }
-
-    Note {
-        text: "A keyboard launcher. No web views, no tracking. Made by Loam, alongside Blight. GPL-3.0.";
-    }
-
-    VerticalLayout {
-        spacing: 10px;
-        HorizontalLayout {
-            alignment: start;
-            spacing: 8px;
-            Button {
-                label: "Check for Updates";
-                clicked => {
-                    Prefs.check-updates();
-                }
-            }
-
-            Button {
-                label: "Open Settings File";
-                clicked => {
-                    Prefs.open-file();
-                }
-            }
-        }
-
-        if Prefs.update-note != "": Note {
-            text: Prefs.update-note;
         }
     }
 }
@@ -649,10 +724,10 @@ export component SettingsWindow inherits Window {
     title: "Tendril Settings";
     icon: @image-url("../assets/tendril-256.png");
     // Opens at this size; drag an edge to change it.
-    preferred-width: 880px;
-    preferred-height: 620px;
-    min-width: 680px;
-    min-height: 460px;
+    preferred-width: 1100px;
+    preferred-height: 780px;
+    min-width: 760px;
+    min-height: 500px;
     // Without the system's frame, Tendril draws its own (settings.rs says where).
     no-frame: frameless;
     background: Look.mica || corner > 0 ? transparent : Look.base;
@@ -683,7 +758,9 @@ export component SettingsWindow inherits Window {
     in property <length> corner;
     // Room at the top for the system's own buttons (macOS).
     in property <length> top-inset;
-    property <length> bar: frameless ? 44px : 0px;
+    property <length> bar: 48px;
+    // The side list as icons only, by the three lines at its top.
+    property <bool> folded;
 
     in property <bool> confirm-open;
     in property <string> confirm-title;
@@ -696,9 +773,11 @@ export component SettingsWindow inherits Window {
     callback dismiss();
     callback drag();
     callback minimize();
+    callback maximize();
     // Where the edges are dragged to resize a window without the system's frame: "n", "se", …
     callback resize(string);
 
+    // About is the seventh, at the bottom of the list.
     property <[PageName]> pages: [
         { label: "General", icon: @image-url("icons/settings.svg") },
         { label: "Appearance", icon: @image-url("icons/palette.svg") },
@@ -706,8 +785,8 @@ export component SettingsWindow inherits Window {
         { label: "Snippets", icon: @image-url("icons/copy.svg") },
         { label: "Files", icon: @image-url("icons/folder.svg") },
         { label: "Privacy", icon: @image-url("icons/lock.svg") },
-        { label: "About", icon: @image-url("icons/tendril.svg") },
     ];
+    property <int> count: 7;
 
     forward-focus: keys;
     Rectangle {
@@ -748,19 +827,19 @@ export component SettingsWindow inherits Window {
                 // Pages from the keyboard: Ctrl Tab and Ctrl Shift Tab, Ctrl 1 to 7, or ↑ ↓ when no
                 // field has the keys.
                 if e.modifiers.control && e.text == Key.Tab && !e.modifiers.shift {
-                    root.tab = Math.mod(root.tab + 1, root.pages.length);
+                    root.tab = Math.mod(root.tab + 1, root.count);
                     return accept;
                 }
                 if e.modifiers.control && (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) {
-                    root.tab = Math.mod(root.tab + root.pages.length - 1, root.pages.length);
+                    root.tab = Math.mod(root.tab + root.count - 1, root.count);
                     return accept;
                 }
-                if e.modifiers.control && e.text.is-float() && e.text.to-float() >= 1 && e.text.to-float() <= root.pages.length {
+                if e.modifiers.control && e.text.is-float() && e.text.to-float() >= 1 && e.text.to-float() <= root.count {
                     root.tab = e.text.to-float() - 1;
                     return accept;
                 }
                 if keys.has-focus && e.text == Key.DownArrow {
-                    root.tab = Math.min(root.tab + 1, root.pages.length - 1);
+                    root.tab = Math.min(root.tab + 1, root.count - 1);
                     return accept;
                 }
                 if keys.has-focus && e.text == Key.UpArrow {
@@ -770,73 +849,155 @@ export component SettingsWindow inherits Window {
                 reject
             }
 
-            HorizontalLayout {
-                // The pages.
-                Rectangle {
-                    width: 232px;
-                    background: Look.sidebar;
-                    // The software renderer doesn't clip to rounded corners, so the side rounds its own.
-                    border-top-left-radius: root.corner;
-                    border-bottom-left-radius: root.corner;
-                    VerticalLayout {
-                        padding: 8px;
-                        padding-top: root.frameless ? root.bar : 16px + root.top-inset;
-                        spacing: 2px;
-                        alignment: start;
-                        // Finds a setting on any page.
-                        Field {
-                            text <=> root.search;
-                            placeholder: "Search settings";
-                            edited(t) => {
-                                root.searched(t);
+            VerticalLayout {
+                // The title bar, where the system draws none: drag anywhere along it, double-click
+                // to maximise. The search box sits in the middle of it.
+                if root.frameless: Rectangle {
+                    height: root.bar;
+                    TouchArea {
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                root.drag();
                             }
                         }
-
-                        Rectangle {
-                            height: 8px;
-                        }
-
-                        for page[i] in root.pages: NavItem {
-                            label: page.label;
-                            icon: page.icon;
-                            selected: root.tab == i;
-                            clicked => {
-                                root.tab = i;
-                            }
+                        double-clicked => {
+                            root.maximize();
                         }
                     }
 
-                    if !Look.fluent: Rectangle {
-                        x: parent.width - 1px;
-                        width: 1px;
-                        background: Theme.line;
+                    Image {
+                        x: 18px;
+                        y: (parent.height - self.height) / 2;
+                        width: 16px;
+                        height: 16px;
+                        source: @image-url("../assets/tendril-small.svg");
+                    }
+
+                    Text {
+                        x: 46px;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        text: "Tendril Settings";
+                        color: Look.ink;
+                        font-size: 12px;
+                    }
+
+                    Field {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: min(380px, parent.width - 440px);
+                        search: true;
+                        text <=> root.search;
+                        placeholder: "Search settings";
+                        edited(t) => {
+                            root.searched(t);
+                        }
+                    }
+
+                    CaptionButton {
+                        x: parent.width - 138px;
+                        y: 0;
+                        kind: "min";
+                        clicked => {
+                            root.minimize();
+                        }
+                    }
+
+                    CaptionButton {
+                        x: parent.width - 92px;
+                        y: 0;
+                        kind: "max";
+                        clicked => {
+                            root.maximize();
+                        }
+                    }
+
+                    CaptionButton {
+                        x: parent.width - 46px;
+                        y: 0;
+                        kind: "close";
+                        clicked => {
+                            root.dismiss();
+                        }
                     }
                 }
 
-                // The page.
-                VerticalLayout {
-                    horizontal-stretch: 1;
+                HorizontalLayout {
+                    // The pages.
                     Rectangle {
-                        height: root.frameless ? root.bar : 16px + root.top-inset;
+                        width: root.folded ? 60px : 250px;
+                        background: Look.sidebar;
+                        // The software renderer doesn't clip to rounded corners, so the side rounds its own.
+                        border-bottom-left-radius: root.corner;
+                        border-top-left-radius: root.frameless ? 0 : root.corner;
+                        VerticalLayout {
+                            padding: 8px;
+                            padding-top: root.frameless ? 4px : 12px + root.top-inset;
+                            spacing: 4px;
+                            // Without a title bar, the search box goes at the top of the list.
+                            if !root.frameless && !root.folded: Field {
+                                text <=> root.search;
+                                search: true;
+                                placeholder: "Search settings";
+                                edited(t) => {
+                                    root.searched(t);
+                                }
+                            }
+                            Fold {
+                                clicked => {
+                                    root.folded = !root.folded;
+                                }
+                            }
+
+                            for page[i] in root.pages: NavItem {
+                                label: page.label;
+                                icon: page.icon;
+                                folded: root.folded;
+                                selected: root.tab == i;
+                                clicked => {
+                                    root.tab = i;
+                                }
+                            }
+                            Rectangle {
+                                vertical-stretch: 1;
+                            }
+
+                            NavItem {
+                                label: "About";
+                                icon: @image-url("icons/tendril.svg");
+                                folded: root.folded;
+                                selected: root.tab == 6;
+                                clicked => {
+                                    root.tab = 6;
+                                }
+                            }
+                        }
+
+                        if !Look.fluent: Rectangle {
+                            x: parent.width - 1px;
+                            width: 1px;
+                            background: Theme.line;
+                        }
                     }
 
+                    // The page.
                     Flickable {
                         horizontal-stretch: 1;
                         content-height: max(content.preferred-height, self.height);
                         content := HorizontalLayout {
-                            alignment: start;
-                            padding-left: 28px;
-                            padding-right: 28px;
-                            padding-bottom: 32px;
+                            padding-left: 24px;
+                            padding-right: 24px;
+                            padding-top: root.frameless ? 12px : 20px + root.top-inset;
+                            padding-bottom: 40px;
                             VerticalLayout {
-                                spacing: 20px;
+                                spacing: 24px;
                                 alignment: start;
                                 horizontal-stretch: 1;
-                                max-width: 860px;
+                                max-width: 1000px;
                                 Text {
-                                    text: root.tab == 99 ? "Search" : root.pages[root.tab].label;
+                                    text: root.tab == 99 ? "Search" : root.tab == 6 ? "About" : root.pages[root.tab].label;
                                     color: Look.ink;
-                                    font-size: Look.fluent ? 28px : 22px;
+                                    font-size: 24px;
                                     font-weight: 600;
                                 }
 
@@ -853,57 +1014,6 @@ export component SettingsWindow inherits Window {
                             }
                         }
                     }
-                }
-            }
-        }
-
-        // The title bar, where the system draws none: drag anywhere along the top.
-        if root.frameless: Rectangle {
-            y: 0;
-            height: root.bar;
-            Image {
-                x: 16px;
-                y: (32px - self.height) / 2 + 4px;
-                width: 16px;
-                height: 16px;
-                source: @image-url("../assets/tendril-small.svg");
-            }
-
-            Text {
-                x: 44px;
-                y: 4px;
-                height: 32px;
-                vertical-alignment: center;
-                text: "Tendril Settings";
-                color: Look.ink;
-                font-size: 12px;
-            }
-
-            TouchArea {
-                x: 0;
-                width: parent.width - 92px;
-                pointer-event(e) => {
-                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                        root.drag();
-                    }
-                }
-            }
-
-            CaptionButton {
-                x: parent.width - 92px;
-                y: 0;
-                close: false;
-                clicked => {
-                    root.minimize();
-                }
-            }
-
-            CaptionButton {
-                x: parent.width - 46px;
-                y: 0;
-                close: true;
-                clicked => {
-                    root.dismiss();
                 }
             }
         }

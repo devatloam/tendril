@@ -16,7 +16,7 @@ pub static REOPEN_AFTER_RESTART: AtomicBool = AtomicBool::new(false);
 type Groups = &'static [(&'static str, &'static [&'static str])];
 
 const GENERAL: Groups = &[
-    ("Starting", &["login", "hide_on_blur"]),
+    ("Starting", &["login", "hide_on_blur", "open_on"]),
     ("Clipboard and web", &["clipboard_history", "site_icons"]),
     ("Updates", &["updates", "previews"]),
 ];

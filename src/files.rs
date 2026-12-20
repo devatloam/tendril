@@ -1,6 +1,6 @@
 //! Finding files by name. The folders in [files] are walked on a background thread now and then
-//! (on starting, on opening after a while, when the rules change, or by "Index Files"), and what's
-//! found is kept in memory, paths only. There's no limit on how many: past the first few thousand
+//! (on opening after a while, when the rules change, or by "Index Files"), and what's found is
+//! kept in memory, paths only, and on disk so the next start doesn't walk them all again. There's no limit on how many: past the first few thousand
 //! the walk paces itself and runs at background priority, so a big folder takes longer rather
 //! than taking over the computer.
 //!
@@ -53,8 +53,17 @@ pub struct Index {
 enum State {
     Off,
     Never,
-    Walking,
-    Done { count: usize, at: SystemTime, took: Duration, full: bool, problems: Vec<String> },
+    /// `before` is the last index's size and age, while it's looked through again.
+    Walking {
+        before: Option<(usize, SystemTime)>,
+    },
+    Done {
+        count: usize,
+        at: SystemTime,
+        took: Duration,
+        full: bool,
+        problems: Vec<String>,
+    },
 }
 
 static STATE: Mutex<State> = Mutex::new(State::Never);
@@ -62,7 +71,15 @@ static STATE: Mutex<State> = Mutex::new(State::Never);
 static FOUND: AtomicUsize = AtomicUsize::new(0);
 
 pub fn walking() -> bool {
-    matches!(*STATE.lock().unwrap(), State::Walking)
+    matches!(*STATE.lock().unwrap(), State::Walking { .. })
+}
+
+/// How long ago the index in use was made, once there is one.
+pub fn age() -> Option<Duration> {
+    match &*STATE.lock().unwrap() {
+        State::Done { at, .. } => Some(SystemTime::now().duration_since(*at).unwrap_or_default()),
+        _ => None,
+    }
 }
 
 pub fn found_so_far() -> usize {
@@ -78,7 +95,12 @@ pub fn status() -> String {
     match &*STATE.lock().unwrap() {
         State::Off => "Off: files aren't searched".into(),
         State::Never => "Not looked through yet".into(),
-        State::Walking => format!("Indexing… {} so far", thousands(found_so_far())),
+        State::Walking { before: Some((count, at)) } => format!(
+            "{} files and folders · indexed {} · looking for changes",
+            thousands(*count),
+            crate::app::ago(since(*at)).to_lowercase()
+        ),
+        State::Walking { before: None } => format!("Indexing… {} so far", thousands(found_so_far())),
         State::Done { count, at, full, problems, .. } => {
             let mut s = format!("{} files and folders · indexed {}", thousands(*count), crate::app::ago(since(*at)).to_lowercase());
             if *full {
@@ -317,27 +339,46 @@ fn background_priority() {
 /// Starts a walk on its own thread, unless one is under way. `progress` is called on the UI
 /// thread now and then while it runs, `done` once with the new index.
 /// `cached`, when given, gets the index kept from last time first, so file search works while
-/// the folders are walked again.
-pub fn start(files: Files, cached: Option<fn(Index)>, progress: fn(), done: fn(Index)) {
+/// the folders are walked again. If that one was made by the same rules less than `fresh` ago,
+/// it's used as it is and nothing is walked: starting Tendril again doesn't mean indexing again.
+pub fn start(files: Files, fresh: Duration, cached: Option<fn(Index)>, progress: fn(), done: fn(Index)) {
     {
         let mut state = STATE.lock().unwrap();
-        if matches!(*state, State::Walking) {
+        if matches!(*state, State::Walking { .. }) {
             return;
         }
-        *state = State::Walking;
+        let before = match &*state {
+            State::Done { count, at, .. } => Some((*count, *at)),
+            _ => None,
+        };
+        *state = State::Walking { before };
     }
     FOUND.store(0, Ordering::Relaxed);
     let spawned = std::thread::Builder::new().name("files".into()).spawn(move || {
+        let rules = rules_key(&files);
         if let Some(cached) = cached
-            && let Some(index) = load(&cache_path())
+            && let Some((index, stamp)) = load(&cache_path())
         {
+            if let Some(stamp) = stamp.filter(|s| s.rules == rules) {
+                if SystemTime::now().duration_since(stamp.at).unwrap_or_default() < fresh {
+                    let mut problems = Vec::new();
+                    Rules::new(&files, &roots(&files), &mut problems);
+                    *STATE.lock().unwrap() = State::Done { count: index.len(), at: stamp.at, took: stamp.took, full: stamp.full, problems };
+                    let _ = slint::invoke_from_event_loop(move || done(index));
+                    return;
+                }
+                if let State::Walking { before } = &mut *STATE.lock().unwrap() {
+                    *before = Some((index.len(), stamp.at));
+                }
+            }
             let _ = slint::invoke_from_event_loop(move || cached(index));
         }
         let started = Instant::now();
         let (index, full, problems) = walk(&files, Some(progress));
         let count = index.entries.len();
-        save(&index, &cache_path());
-        *STATE.lock().unwrap() = State::Done { count, at: SystemTime::now(), took: started.elapsed(), full, problems };
+        let at = SystemTime::now();
+        save(&index, &Stamp { at, rules, took: started.elapsed(), full }, &cache_path());
+        *STATE.lock().unwrap() = State::Done { count, at, took: started.elapsed(), full, problems };
         let _ = slint::invoke_from_event_loop(move || done(index));
     });
     if spawned.is_err() {
@@ -345,13 +386,31 @@ pub fn start(files: Files, cached: Option<fn(Index)>, progress: fn(), done: fn(I
     }
 }
 
-/// The index as kept between runs: a path a line, "d" or "f" and a tab before it.
+/// What's written above the kept index: when it was made, and by which rules.
+struct Stamp {
+    at: SystemTime,
+    rules: u64,
+    took: Duration,
+    full: bool,
+}
+
+/// The [files] settings that decide what's walked, as one number. Only compared with the one in
+/// the kept index, so it doesn't matter that it changes between versions of Tendril: that costs
+/// one walk.
+fn rules_key(files: &Files) -> u64 {
+    format!("{:?}", files.walk_rules()).bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
+}
+
+/// The index as kept between runs: a path a line, "d" or "f" and a tab before it, under a line
+/// saying when it was made (see `Stamp`).
 pub fn cache_path() -> PathBuf {
     dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("tendril").join("files.txt")
 }
 
-fn save(index: &Index, path: &Path) {
+fn save(index: &Index, stamp: &Stamp, path: &Path) {
     let mut text = String::with_capacity(index.entries.len() * 80);
+    let at = stamp.at.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    text.push_str(&format!("#tendril-files 1 {at} {:x} {} {}\n", stamp.rules, stamp.took.as_millis(), u8::from(stamp.full)));
     for e in &index.entries {
         text.push(if e.dir { 'd' } else { 'f' });
         text.push('\t');
@@ -364,8 +423,17 @@ fn save(index: &Index, path: &Path) {
     let _ = std::fs::write(path, text);
 }
 
-fn load(path: &Path) -> Option<Index> {
+/// The kept index, and its stamp if it has one (older ones don't).
+fn load(path: &Path) -> Option<(Index, Option<Stamp>)> {
     let text = std::fs::read_to_string(path).ok()?;
+    let stamp = text.lines().next().and_then(|line| {
+        let mut parts = line.strip_prefix("#tendril-files 1 ")?.split(' ');
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(parts.next()?.parse().ok()?);
+        let rules = u64::from_str_radix(parts.next()?, 16).ok()?;
+        let took = Duration::from_millis(parts.next()?.parse().ok()?);
+        let full = parts.next()? == "1";
+        Some(Stamp { at, rules, took, full })
+    });
     let entries: Vec<Entry> = text
         .lines()
         .filter_map(|line| {
@@ -373,7 +441,7 @@ fn load(path: &Path) -> Option<Index> {
             Entry::new(path, kind == "d")
         })
         .collect();
-    (!entries.is_empty()).then_some(Index { entries })
+    (!entries.is_empty()).then_some((Index { entries }, stamp))
 }
 
 /// Deletes the kept index; the next walk starts it again.
@@ -397,8 +465,9 @@ impl Index {
         self.entries.retain(|e| !Path::new(&*e.path).starts_with(path));
     }
 
-    /// The best matches for what's typed. Names match loosely, each word anywhere in the name
-    /// with its letters in order ("rprt" finds report.pdf), as long as they hang together; then
+    /// The best matches for what's typed. One word matches names loosely, its letters in order
+    /// ("rprt" finds report.pdf) as long as they hang together; several each need to be in the
+    /// name as typed, in any order. Then
     /// the exact name, names starting with it and names containing it come first, then shorter
     /// paths. The best `limit`, and how many matched in all; None if `stale` says a newer search
     /// came along first.
@@ -416,6 +485,9 @@ impl Index {
             return Some((Vec::new(), 0));
         }
         let pattern = Pattern::new(&query, CaseMatching::Ignore, Normalization::Smart, AtomKind::Fuzzy);
+        // Several words: each in the name as typed. Loosely, short words like "to" fit most
+        // names, and a sentence is more likely a web search than a file.
+        let words: Vec<&str> = query.split_whitespace().collect();
         // Letters scattered across a name score low; below this, it isn't a match worth showing.
         let least = 12 * letters as u32;
         let mut buf = Vec::new();
@@ -427,8 +499,11 @@ impl Index {
                 return None;
             }
             let Some(score) = pattern.score(Utf32Str::new(e.name(), &mut buf), matcher).filter(|&s| s >= least) else { continue };
-            total += 1;
             let name = e.name().to_lowercase();
+            if words.len() > 1 && !words.iter().all(|w| name.contains(w)) {
+                continue;
+            }
+            total += 1;
             let bonus = if name == query {
                 300
             } else if name.starts_with(&query) {
@@ -584,6 +659,7 @@ mod tests {
         let (index, _, _) = walk(&files, None);
         assert_eq!(search(&index, "report"), ["report.pdf", "report-draft.docx"]);
         assert_eq!(search(&index, "draft rep"), ["report-draft.docx"], "every word, in any order");
+        assert!(search(&index, "rprt drft").is_empty(), "several words are each matched as typed");
         assert!(search(&index, "r").is_empty(), "one letter matches too much");
         // Loosely: letters in order, close enough together.
         assert_eq!(search(&index, "rprt").first().map(String::as_str), Some("report.pdf"));
@@ -604,8 +680,13 @@ mod tests {
         let files = Files { folders: vec![dir.to_string_lossy().into_owned()], ..Files::default() };
         let (index, _, _) = walk(&files, None);
         let path = dir.join("kept.txt");
-        save(&index, &path);
-        let back = load(&path).unwrap();
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        save(&index, &Stamp { at, rules: rules_key(&files), took: Duration::from_millis(1234), full: false }, &path);
+        let (back, stamp) = load(&path).unwrap();
+        let stamp = stamp.expect("the stamp is read back");
+        assert_eq!((stamp.at, stamp.rules, stamp.took, stamp.full), (at, rules_key(&files), Duration::from_millis(1234), false));
+        assert_ne!(rules_key(&files), rules_key(&Files { hidden: true, ..files.clone() }), "other rules, another key");
+        assert_eq!(rules_key(&files), rules_key(&Files { recent: false, ..files.clone() }), "recent isn't a walk rule");
         assert_eq!(back.len(), index.len());
         assert_eq!(search(&back, "report").len(), 2);
         assert!(back.entries.iter().any(|e| e.dir && e.name() == "notes"));

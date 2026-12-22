@@ -261,24 +261,8 @@ fn walk(files: &Files, progress: Option<fn()>) -> (Index, bool, Vec<String>) {
         problems.push("none of the folders exist".into());
         return (Index::default(), false, problems);
     };
-    let rules = std::sync::Arc::new(Rules::new(files, &roots, &mut problems));
-    let mut builder = ignore::WalkBuilder::new(first);
-    for root in &roots[1..] {
-        builder.add(root);
-    }
-    let r = rules.clone();
-    builder
-        .hidden(!files.hidden)
-        .git_ignore(files.gitignore)
-        .git_exclude(files.gitignore)
-        .git_global(files.gitignore)
-        .ignore(files.gitignore)
-        .parents(files.gitignore)
-        // A .gitignore counts in any folder, not only inside a git repository.
-        .require_git(false)
-        .follow_links(false)
-        .max_depth(Some(files.max_depth.max(1)))
-        .filter_entry(move |e| !r.left_out(e.path(), e.file_type().is_some_and(|t| t.is_dir())));
+    let rules = Arc::new(Rules::new(files, &roots, &mut problems));
+    let builder = walker(files, first, &roots[1..], rules.clone());
     let mut entries = Vec::new();
     let mut full = false;
     let mut told = Instant::now();
@@ -300,10 +284,7 @@ fn walk(files: &Files, progress: Option<fn()>) -> (Index, bool, Vec<String>) {
         // A path that isn't valid Unicode can't be matched as text; it's left out.
         let Some(e) = entry.path().to_str().and_then(|p| Entry::new(p, dir)) else { continue };
         entries.push(e);
-        // Only the index's own walk counts; `big`'s doesn't.
-        if progress.is_some() {
-            FOUND.store(entries.len(), Ordering::Relaxed);
-        }
+        FOUND.store(entries.len(), Ordering::Relaxed);
         if files.max_files > 0 && entries.len() >= files.max_files {
             full = true;
             break;
@@ -324,14 +305,54 @@ fn walk(files: &Files, progress: Option<fn()>) -> (Index, bool, Vec<String>) {
     (Index { entries }, full, problems)
 }
 
+/// What walks the folders, by the rules in [files]: the index's walk and `big` both use it.
+fn walker(files: &Files, first: &Path, rest: &[PathBuf], rules: Arc<Rules>) -> ignore::WalkBuilder {
+    let mut builder = ignore::WalkBuilder::new(first);
+    for root in rest {
+        builder.add(root);
+    }
+    builder
+        .hidden(!files.hidden)
+        .git_ignore(files.gitignore)
+        .git_exclude(files.gitignore)
+        .git_global(files.gitignore)
+        .ignore(files.gitignore)
+        .parents(files.gitignore)
+        // A .gitignore counts in any folder, not only inside a git repository.
+        .require_git(false)
+        .follow_links(false)
+        .max_depth(Some(files.max_depth.max(1)))
+        .filter_entry(move |e| !rules.left_out(e.path(), e.file_type().is_some_and(|t| t.is_dir())));
+    builder
+}
+
 /// More files and folders than this in one folder, and Settings suggests choosing folders inside it.
 pub const BIG: usize = 100_000;
+/// How long `big` counts before it calls a folder big from what it's found so far.
+const COUNT_FOR: Duration = Duration::from_millis(1200);
 
-/// Whether a folder holds more than `BIG` files and folders, by the same rules as the index. It
-/// stops counting there, so it takes a few seconds at most. Run it off the UI thread.
-pub fn big(folder: &Path, files: &Files) -> bool {
-    let one = Files { folders: vec![folder.to_string_lossy().into()], max_files: BIG, ..files.clone() };
-    walk(&one, None).1
+/// Whether a folder holds more than `BIG` files and folders, by the same rules as the index, and
+/// how many it found. Counted on every core, and given up after `COUNT_FOR`: a folder that slow
+/// to count, with a fifth of `BIG` found already, takes a while to index too. Run it off the UI thread.
+pub fn big(folder: &Path, files: &Files) -> Option<usize> {
+    let one = Files { folders: vec![folder.to_string_lossy().into()], ..files.clone() };
+    let roots = roots(&one);
+    let first = roots.first()?;
+    let rules = Arc::new(Rules::new(&one, &roots, &mut Vec::new()));
+    let found = AtomicUsize::new(0);
+    let start = Instant::now();
+    let counts = |e: &ignore::DirEntry| e.depth() > 0 && (e.file_type().is_some_and(|t| t.is_dir()) || rules.wanted(e.path()));
+    walker(&one, first, &roots[1..], rules.clone()).build_parallel().run(|| {
+        Box::new(|entry| {
+            let counted = entry.is_ok_and(|e| counts(&e));
+            if (counted && found.fetch_add(1, Ordering::Relaxed) + 1 >= BIG) || start.elapsed() > COUNT_FOR {
+                return ignore::WalkState::Quit;
+            }
+            ignore::WalkState::Continue
+        })
+    });
+    let found = found.load(Ordering::Relaxed);
+    (found >= BIG || (start.elapsed() > COUNT_FOR && found >= BIG / 5)).then_some(found)
 }
 
 /// Lowers this thread's priority, disk included on Windows, for the rest of the walk. The thread
@@ -704,6 +725,24 @@ mod tests {
         assert_eq!(search(&back, "report").len(), 2);
         assert!(back.entries.iter().any(|e| e.dir && e.name() == "notes"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn small_folders_arent_big() {
+        let dir = tree("big");
+        assert_eq!(big(&dir, &Files::default()), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// How long the big-folder check takes on your own home folder: `cargo test home_is_big -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn home_is_big() {
+        let home = dirs::home_dir().unwrap();
+        let started = Instant::now();
+        let found = big(&home, &Files::default());
+        println!("{found:?} in {:?}", started.elapsed());
+        assert!(started.elapsed() < COUNT_FOR + Duration::from_millis(500));
     }
 
     #[test]

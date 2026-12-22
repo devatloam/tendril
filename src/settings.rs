@@ -327,10 +327,9 @@ fn check_folder(shown: String) {
         let big = crate::files::big(&path, &files);
         let _ = slint::invoke_from_event_loop(move || {
             show_files_status();
-            if !big {
-                return;
-            }
-            let many = format!("{},{:03}", crate::files::BIG / 1000, crate::files::BIG % 1000);
+            let Some(found) = big else { return };
+            // Found so far, in thousands: the count stops early, so it's "more than".
+            let many = crate::files::thousands(found.min(crate::files::BIG) / 1000 * 1000);
             confirm(
                 "That's a big folder",
                 &format!(

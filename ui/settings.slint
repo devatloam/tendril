@@ -1,622 +1,39 @@
-// Tendril's Settings window, in the manner of Raycast's: tabs down the side, each setting a row
-// with its control on the right, saved the moment it changes. Made when it's opened and gone when
-// it's closed (settings.rs), so it costs nothing the rest of the time.
+// Tendril's Settings window: pages down the side, each setting a card with its control on the
+// right, saved the moment it changes; lists are changed one entry at a time and saved with Save.
+// Made when it's opened and gone when it's closed (settings.rs), so it costs nothing the rest of
+// the time. The pieces are in settings-parts.slint.
 
 import { Theme } from "theme.slint";
 import { Keycap, ConfirmDialog } from "parts.slint";
+import {
+    Choice, ChoiceGroup, Entry, Stored, Swatch, Look, Button, Field, Card, CardIcon, GroupTitle, Note, Label, Groups,
+    SwatchGrid, EntryList, TextList, Disclosure, NavItem, Fold, CaptionButton, Grip,
+} from "settings-parts.slint";
 
-export struct Choice {
-    key: string,
-    title: string,
-    about: string,
-    labels: [string],
-    current: int,
-    // On and Off, drawn as a switch.
-    toggle: bool,
-}
+export { Choice, ChoiceGroup, Entry, Stored, Swatch, Look }
 
-export struct ChoiceGroup {
-    title: string,
-    choices: [Choice],
-}
-
-export struct Entry {
-    name: string,
-    keyword: string,
-    url: string,
-}
-
-// Something Tendril keeps on this computer, on the Privacy & Data tab.
-export struct Stored {
-    key: string,
-    title: string,
-    about: string,
-    path: string,
-    size: string,
-    // The delete button's label; empty for none.
-    action: string,
-}
-
-// Windows 11's own design, used on Windows (settings.rs turns it on): its neutral colours, the
-// accent you picked in Windows, Segoe UI, a card for each setting, and Mica when Tendril draws
-// with the GPU. Elsewhere the window keeps Tendril's look.
-export global Look {
-    in property <bool> fluent;
-    in property <bool> mica;
-    // Windows' own accent shades: the light one shows on dark, the dark one on light.
-    in property <color> accent-on-dark: #60cdff;
-    in property <color> accent-on-light: #005fb8;
-    out property <color> accent: Theme.dark ? accent-on-dark : accent-on-light;
-    out property <color> on-accent: Theme.dark ? #000000 : #ffffff;
-    out property <color> base: Theme.dark ? #202020 : #f3f3f3;
-    out property <color> card: Theme.dark ? #ffffff0d : #ffffffb3;
-    out property <color> card-stroke: Theme.dark ? #0000001a : #0000000f;
-    out property <color> control: Theme.dark ? #ffffff0f : #ffffffb3;
-    out property <color> control-hover: Theme.dark ? #ffffff15 : #f9f9f9;
-    out property <color> control-pressed: Theme.dark ? #ffffff08 : #f9f9f94d;
-    out property <color> control-stroke: Theme.dark ? #ffffff12 : #0000000f;
-    out property <color> subtle: Theme.dark ? #ffffff0f : #00000009;
-    out property <color> ink: Theme.dark ? #ffffff : #000000e4;
-    out property <color> ink-2: Theme.dark ? #ffffffc5 : #0000009e;
-    out property <color> ink-3: Theme.dark ? #ffffff87 : #00000072;
-    out property <color> strong-stroke: Theme.dark ? #ffffff9b : #00000072;
-}
-
-component Switch inherits Rectangle {
-    in property <bool> on;
-    callback toggled();
-    width: Look.fluent ? 40px : 36px;
-    height: 20px;
-    border-radius: 10px;
-    background: Look.fluent
-        ? (root.on ? (touch.has-hover ? Look.accent.with-alpha(0.9) : Look.accent) : (touch.has-hover ? Look.subtle : transparent))
-        : (root.on ? Theme.highlight : Theme.ink.with-alpha(Theme.dark ? 0.18 : 0.16));
-    border-width: Look.fluent && !root.on ? 1px : 0px;
-    border-color: Look.strong-stroke;
-    animate background { duration: 120ms; }
-    Rectangle {
-        // Windows grows the knob under the pointer.
-        property <length> size: Look.fluent ? (touch.has-hover ? 14px : 12px) : 16px;
-        width: self.size;
-        height: self.size;
-        border-radius: self.size / 2;
-        y: (root.height - self.size) / 2;
-        x: (root.on ? root.width - 10px : 10px) - self.size / 2;
-        background: Look.fluent ? (root.on ? Look.on-accent : Look.strong-stroke) : #ffffff;
-        drop-shadow-blur: Look.fluent ? 0px : 2px;
-        drop-shadow-color: #00000040;
-        animate x, width, height {
-            duration: 120ms;
-            easing: cubic-bezier(0.2, 0, 0, 1);
-        }
-    }
-
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => {
-            root.toggled();
-        }
-    }
-}
-
-// A few choices side by side. Tendril's: the chosen one raised. Windows': as the Community
-// Toolkit's Segmented control, with an accent pill under the chosen one.
-component Segmented inherits Rectangle {
-    in property <[string]> labels;
-    in property <int> current;
-    callback chosen(int);
-    height: Look.fluent ? 32px : 28px;
-    border-radius: Look.fluent ? 5px : 7px;
-    background: Look.fluent ? Look.subtle : Theme.ink.with-alpha(Theme.dark ? 0.07 : 0.06);
-    border-width: Look.fluent ? 1px : 0px;
-    border-color: Look.control-stroke;
-    HorizontalLayout {
-        padding: Look.fluent ? 3px : 2px;
-        spacing: 2px;
-        for label[i] in root.labels: Rectangle {
-            border-radius: Look.fluent ? 3px : 5px;
-            background: Look.fluent
-                ? (i == root.current ? Look.control : touch.has-hover ? Look.subtle : transparent)
-                : (i == root.current ? (Theme.dark ? Theme.ink.with-alpha(0.15) : #ffffff) : (touch.has-hover ? Theme.ink.with-alpha(0.05) : transparent));
-            border-width: Look.fluent && i == root.current ? 1px : 0px;
-            border-color: Look.control-stroke;
-            drop-shadow-blur: i == root.current && !Theme.dark && !Look.fluent ? 2px : 0;
-            drop-shadow-color: #00000026;
-            HorizontalLayout {
-                padding-left: Look.fluent ? 12px : 10px;
-                padding-right: Look.fluent ? 12px : 10px;
-                Text {
-                    text: label;
-                    color: Look.fluent ? (i == root.current ? Look.ink : Look.ink-2) : (i == root.current ? Theme.ink : Theme.ink-2);
-                    font-size: Look.fluent ? 13px : 12px;
-                    font-weight: i == root.current && !Look.fluent ? 500 : 400;
-                    vertical-alignment: center;
-                    horizontal-alignment: center;
-                }
-            }
-
-            if Look.fluent && i == root.current: Rectangle {
-                x: (parent.width - self.width) / 2;
-                y: parent.height - 4px;
-                width: 16px;
-                height: 3px;
-                border-radius: 1.5px;
-                background: Look.accent;
-            }
-
-            touch := TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
-                    root.chosen(i);
-                }
-            }
-        }
-    }
-}
-
-// Many choices (themes, opacities): ‹ the one chosen ›.
-component Stepper inherits Rectangle {
-    in property <[string]> labels;
-    in property <int> current;
-    callback chosen(int);
-    height: Look.fluent ? 32px : 28px;
-    width: 170px;
-    border-radius: Look.fluent ? 4px : 7px;
-    background: Look.fluent ? Look.control : Theme.ink.with-alpha(Theme.dark ? 0.07 : 0.06);
-    border-width: Look.fluent ? 1px : 0px;
-    border-color: Look.control-stroke;
-    HorizontalLayout {
-        Rectangle {
-            width: 30px;
-            background: Look.fluent && back.has-hover ? Look.subtle : transparent;
-            border-radius: 4px;
-            Text {
-                text: "‹";
-                color: Look.fluent ? Look.ink-2 : back.has-hover ? Theme.ink : Theme.ink-3;
-                font-size: 16px;
-            }
-
-            back := TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
-                    root.chosen(Math.mod(root.current - 1 + root.labels.length, root.labels.length));
-                }
-            }
-        }
-
-        Text {
-            horizontal-stretch: 1;
-            text: root.labels[root.current];
-            color: Look.fluent ? Look.ink : Theme.ink;
-            font-size: Look.fluent ? 14px : 12px;
-            font-weight: Look.fluent ? 400 : 500;
-            vertical-alignment: center;
-            horizontal-alignment: center;
-            overflow: elide;
-        }
-
-        Rectangle {
-            width: 30px;
-            background: Look.fluent && next.has-hover ? Look.subtle : transparent;
-            border-radius: 4px;
-            Text {
-                text: "›";
-                color: Look.fluent ? Look.ink-2 : next.has-hover ? Theme.ink : Theme.ink-3;
-                font-size: 16px;
-            }
-
-            next := TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
-                    root.chosen(Math.mod(root.current + 1, root.labels.length));
-                }
-            }
-        }
-    }
-}
-
-component Button inherits Rectangle {
-    in property <string> label;
-    in property <bool> primary;
-    callback clicked();
-    height: Look.fluent ? 32px : 30px;
-    border-radius: Look.fluent ? 4px : 7px;
-    background: Look.fluent
-        ? (root.primary ? (touch.has-hover ? Look.accent.with-alpha(0.9) : Look.accent) : (touch.pressed ? Look.control-pressed : touch.has-hover ? Look.control-hover : Look.control))
-        : (root.primary ? (touch.has-hover ? Theme.ink : Theme.ink.with-alpha(0.92)) : (touch.has-hover ? Theme.ink.with-alpha(0.12) : Theme.ink.with-alpha(0.08)));
-    border-width: Look.fluent && !root.primary ? 1px : 0px;
-    border-color: Look.control-stroke;
-    HorizontalLayout {
-        padding-left: Look.fluent ? 12px : 14px;
-        padding-right: Look.fluent ? 12px : 14px;
-        Text {
-            text: root.label;
-            color: Look.fluent ? (root.primary ? Look.on-accent : Look.ink) : (root.primary ? Theme.bg : Theme.ink);
-            font-size: Look.fluent ? 14px : 13px;
-            font-weight: Look.fluent ? 400 : 500;
-            vertical-alignment: center;
-            horizontal-alignment: center;
-        }
-    }
-
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => {
-            root.clicked();
-        }
-    }
-}
-
-component Field inherits Rectangle {
-    in property <string> placeholder;
-    in-out property <string> text;
-    callback edited(string);
-    height: Look.fluent ? 32px : 30px;
-    border-radius: Look.fluent ? 4px : 6px;
-    background: Look.fluent
-        ? (input.has-focus ? (Theme.dark ? #1e1e1e : #ffffff) : Look.control)
-        : (Theme.dark ? Theme.ink.with-alpha(0.05) : #ffffff);
-    border-width: 1px;
-    border-color: Look.fluent ? Look.control-stroke : input.has-focus ? Theme.highlight : Theme.line;
-    input := TextInput {
-        x: 10px;
-        width: parent.width - 20px;
-        height: parent.height;
-        vertical-alignment: center;
-        single-line: true;
-        text <=> root.text;
-        color: Look.fluent ? Look.ink : Theme.ink;
-        font-size: Look.fluent ? 14px : 13px;
-        selection-background-color: Look.fluent ? Look.accent.with-alpha(0.5) : Theme.highlight.with-alpha(0.4);
-        selection-foreground-color: Look.fluent ? Look.ink : Theme.ink;
-        edited => {
-            root.edited(self.text);
-        }
-    }
-
-    if root.text == "": Text {
-        x: 10px;
-        height: parent.height;
-        vertical-alignment: center;
-        text: root.placeholder;
-        color: Look.fluent ? Look.ink-3 : Theme.ink-3;
-        font-size: Look.fluent ? 14px : 13px;
-    }
-
-    // Windows marks a text box along its bottom edge: thin, or the accent while you type.
-    if Look.fluent: Rectangle {
-        x: 2px;
-        width: parent.width - 4px;
-        y: parent.height - self.height;
-        height: input.has-focus ? 2px : 1px;
-        background: input.has-focus ? Look.accent : Look.strong-stroke.with-alpha(0.6);
-    }
-}
-
-// A rounded panel. Tendril's holds a group of rows; Windows' holds one setting each.
-component Card inherits Rectangle {
-    border-radius: Look.fluent ? 6px : 10px;
-    background: Look.fluent ? Look.card : Theme.dark ? Theme.ink.with-alpha(0.04) : #ffffff;
-    border-width: 1px;
-    border-color: Look.fluent ? Look.card-stroke : Theme.line.with-alpha(0.8);
-    clip: true;
-}
-
-component ChoiceRow inherits Rectangle {
-    in property <Choice> data;
-    in property <bool> last;
-    callback chosen(int);
-    height: Look.fluent ? 66px : 58px;
-    HorizontalLayout {
-        padding-left: 16px;
-        padding-right: Look.fluent ? 16px : 14px;
-        spacing: 16px;
-        VerticalLayout {
-            alignment: center;
-            spacing: 2px;
-            horizontal-stretch: 1;
-            Text {
-                text: root.data.title;
-                color: Look.fluent ? Look.ink : Theme.ink;
-                font-size: Look.fluent ? 14px : 13px;
-                font-weight: Look.fluent ? 400 : 500;
-            }
-
-            if root.data.about != "": Text {
-                text: root.data.about;
-                color: Look.fluent ? Look.ink-2 : Theme.ink-3;
-                font-size: 12px;
-                overflow: elide;
-            }
-        }
-
-        // Windows says On or Off beside a switch.
-        if Look.fluent && root.data.toggle: Text {
-            text: root.data.current == 0 ? "On" : "Off";
-            color: Look.ink;
-            font-size: 14px;
-            vertical-alignment: center;
-        }
-
-        VerticalLayout {
-            alignment: center;
-            if root.data.toggle: Switch {
-                on: root.data.current == 0;
-                toggled => {
-                    root.chosen(root.data.current == 0 ? 1 : 0);
-                }
-            }
-            if !root.data.toggle && root.data.labels.length <= 4: Segmented {
-                labels: root.data.labels;
-                current: root.data.current;
-                chosen(i) => {
-                    root.chosen(i);
-                }
-            }
-            if !root.data.toggle && root.data.labels.length > 4: Stepper {
-                labels: root.data.labels;
-                current: root.data.current;
-                chosen(i) => {
-                    root.chosen(i);
-                }
-            }
-        }
-    }
-
-    if !root.last && !Look.fluent: Rectangle {
-        x: 16px;
-        y: root.height - 1px;
-        width: root.width - 16px;
-        height: 1px;
-        background: Theme.line.with-alpha(0.7);
-    }
-}
-
-component GroupTitle inherits Text {
-    color: Look.fluent ? Look.ink : Theme.ink-3;
-    font-size: Look.fluent ? 14px : 12px;
-    font-weight: Look.fluent ? 600 : 500;
-}
-
-component Groups inherits VerticalLayout {
-    in property <[ChoiceGroup]> groups;
-    callback chosen(string, int);
-    spacing: 8px;
-    for group in root.groups: VerticalLayout {
-        spacing: 8px;
-        padding-bottom: 12px;
-        GroupTitle {
-            text: group.title;
-        }
-
-        // Tendril's: the group's rows in one panel.
-        if !Look.fluent: Card {
-            VerticalLayout {
-                for choice[i] in group.choices: ChoiceRow {
-                    data: choice;
-                    last: i == group.choices.length - 1;
-                    chosen(index) => {
-                        root.chosen(choice.key, index);
-                    }
-                }
-            }
-        }
-
-        // Windows': a card for each.
-        if Look.fluent: VerticalLayout {
-            spacing: 3px;
-            for choice in group.choices: Card {
-                height: 66px;
-                ChoiceRow {
-                    data: choice;
-                    last: true;
-                    chosen(index) => {
-                        root.chosen(choice.key, index);
-                    }
-                }
-            }
-        }
-    }
-}
-
-// A list of one-line entries you can edit, add to and remove from: folders, patterns.
-component TextList inherits VerticalLayout {
-    in property <string> title;
-    in property <string> about;
-    in property <[string]> entries;
-    in property <string> placeholder;
-    in property <string> add-label;
-    // A second button beside Add, for the system's picker; none when empty.
-    in property <string> browse-label;
-    callback edited(int, string);
-    callback add();
-    callback browse();
-    callback remove(int);
-    spacing: 8px;
-    GroupTitle {
-        text: root.title;
-    }
-
-    Text {
-        text: root.about;
-        color: Look.fluent ? Look.ink-3 : Theme.ink-3;
-        font-size: 12px;
-        wrap: word-wrap;
-    }
-
-    for entry[i] in root.entries: Card {
-        HorizontalLayout {
-            padding: 10px;
-            spacing: 8px;
-            Field {
-                horizontal-stretch: 1;
-                text: entry;
-                placeholder: root.placeholder;
-                edited(t) => {
-                    root.edited(i, t);
-                }
-            }
-
-            Button {
-                label: "Remove";
-                clicked => {
-                    root.remove(i);
-                }
-            }
-        }
-    }
-
-    HorizontalLayout {
-        alignment: start;
-        spacing: 8px;
-        if root.browse-label != "": Button {
-            label: root.browse-label;
-            primary: true;
-            clicked => {
-                root.browse();
-            }
-        }
-        Button {
-            label: root.add-label;
-            clicked => {
-                root.add();
-            }
-        }
-    }
-}
-
-// A strip along an edge that resizes the window when dragged.
-component Grip inherits TouchArea {
-    in property <string> dir;
-    in property <MouseCursor> cursor;
-    callback grab(string);
-    mouse-cursor: root.cursor;
-    pointer-event(e) => {
-        if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-            root.grab(root.dir);
-        }
-    }
-}
-
-component Tab inherits Rectangle {
-    in property <string> label;
-    in property <image> icon;
-    in property <bool> selected;
-    callback clicked();
-    height: Look.fluent ? 36px : 32px;
-    border-radius: Look.fluent ? 4px : 7px;
-    background: Look.fluent
-        ? (root.selected || touch.has-hover ? Look.subtle : transparent)
-        : (root.selected ? Theme.selection.with-alpha(Theme.selection-alpha * 1.4) : (touch.has-hover ? Theme.ink.with-alpha(0.04) : transparent));
-    HorizontalLayout {
-        padding-left: Look.fluent ? 14px : 10px;
-        spacing: Look.fluent ? 14px : 10px;
-        Image {
-            width: 16px;
-            source: root.icon;
-            colorize: Look.fluent ? Look.ink : root.selected ? Theme.ink : Theme.ink-2;
-            image-fit: contain;
-            y: (parent.height - self.height) / 2;
-            height: 16px;
-        }
-
-        Text {
-            text: root.label;
-            color: Look.fluent ? Look.ink : root.selected ? Theme.ink : Theme.ink-2;
-            font-size: Look.fluent ? 14px : 13px;
-            font-weight: root.selected && !Look.fluent ? 500 : 400;
-            vertical-alignment: center;
-        }
-    }
-
-    // Windows marks the page you're on with a pill of the accent.
-    if Look.fluent && root.selected: Rectangle {
-        x: 0;
-        y: (parent.height - self.height) / 2;
-        width: 3px;
-        height: 16px;
-        border-radius: 1.5px;
-        background: Look.accent;
-    }
-
-    touch := TouchArea {
-        clicked => {
-            root.clicked();
-        }
-    }
-}
-
-// Minimize or close, at the top right, as Windows draws them: red under the pointer for close.
-component CaptionButton inherits Rectangle {
-    in property <bool> close;
-    callback clicked();
-    width: 46px;
-    height: Look.fluent ? 32px : 36px;
-    background: touch.has-hover ? (root.close ? #c42b1c : Look.fluent ? Look.subtle : Theme.ink.with-alpha(touch.pressed ? 0.12 : 0.07)) : transparent;
-    animate background { duration: 90ms; }
-    Path {
-        width: 10px;
-        height: 10px;
-        viewbox-width: 10;
-        viewbox-height: 10;
-        stroke: touch.has-hover && root.close ? white : Look.fluent ? Look.ink : Theme.ink-2;
-        stroke-width: 1px;
-        commands: root.close ? "M 0 0 L 10 10 M 10 0 L 0 10" : "M 0 5 L 10 5";
-    }
-
-    touch := TouchArea {
-        clicked => {
-            root.clicked();
-        }
-    }
-}
-
-export component SettingsWindow inherits Window {
-    title: "Tendril Settings";
-    icon: @image-url("../assets/tendril-256.png");
-    // Opens at this size; drag an edge to change it.
-    preferred-width: 800px;
-    preferred-height: 560px;
-    min-width: 640px;
-    min-height: 420px;
-    // Without the system's frame, Tendril draws its own (settings.rs says where).
-    no-frame: frameless;
-    background: Look.mica || corner > 0 ? transparent : Look.fluent ? Look.base : Theme.panel;
-    // Segoe UI Variable on Windows 11; Windows 10 falls back to Segoe UI.
-    default-font-family: Look.fluent ? "Segoe UI Variable Text" : "Geist";
-    default-font-size: Look.fluent ? 14px : 13px;
-
-    in-out property <int> tab;
-    // The search box above the tabs, and the settings it found (tab 99 shows them).
-    in-out property <string> search;
-    in property <[ChoiceGroup]> found;
-    callback searched(string);
-    // Going to a tab leaves the search.
-    changed tab => {
-        if root.tab != 99 && root.search != "" {
-            root.search = "";
-        }
-    }
+// What the pages show, and what they ask Rust to do. settings.rs fills it in.
+export global Prefs {
     in property <[ChoiceGroup]> general;
+    in property <[Swatch]> themes;
+    in property <int> theme;
     in property <[ChoiceGroup]> look;
     in property <[ChoiceGroup]> layout;
+    in property <[ChoiceGroup]> files;
+    in property <[ChoiceGroup]> kept;
+    // What the search box found, grouped by the page each is on.
+    in property <[ChoiceGroup]> found;
     in property <[Entry]> engines;
     in property <[Entry]> links;
-    // A snippet's text travels in `url`.
     in property <[Entry]> snippets;
-    // An alias: its word in `keyword`, what it opens in `name`, and that thing's id in `url`.
+    // An alias: its word in `name`, and "opens …" in `url`.
     in property <[Entry]> aliases;
-    // File search: its settings, how the index stands, and its lists.
-    in property <[ChoiceGroup]> files;
     in property <string> files-status;
     in property <[string]> folders;
     in property <[string]> include;
     in property <[string]> exclude;
     in property <[string]> exclude-regex;
-    // Privacy & Data: what's kept, ranking's file, and what came of the last delete.
     in property <[Stored]> stored;
-    in property <string> ranking-path;
-    in property <string> ranking-size;
     in property <string> data-note;
     in property <[string]> shortcut-keys;
     in property <string> shortcut-note;
@@ -625,38 +42,17 @@ export component SettingsWindow inherits Window {
     in property <string> version;
     in property <string> update-note;
 
-    in property <bool> frameless;
-    // Rounded by Slint (Linux); Windows 11 and macOS round windows themselves.
-    in property <length> corner;
-    // Room at the top for the system's own buttons (macOS).
-    in property <length> top-inset;
-    // Windows 11 apps with a pane down the side have a taller title bar.
-    property <length> bar: Look.fluent ? 44px : frameless ? 36px : 0px;
-
-    in property <bool> confirm-open;
-    in property <string> confirm-title;
-    in property <string> confirm-message;
-    in property <string> confirm-label;
-    in property <image> confirm-icon;
-    in property <bool> confirm-danger;
-
     callback chosen(string, int);
-    callback record(string, bool, bool, bool, bool) -> bool;
     callback start-recording();
     callback stop-recording();
-    callback engine-edited(int, string, string);
-    callback engine-add();
-    callback engine-remove(int);
-    callback link-edited(int, string, string);
-    callback link-add();
-    callback link-remove(int);
-    callback snippet-edited(int, string, string);
-    callback snippet-add();
-    callback snippet-remove(int);
-    callback alias-edited(int, string);
-    callback alias-remove(int);
-    // Which list ("folders", "include", "exclude", "exclude_regex"), and where in it.
-    callback list-edited(string, int, string);
+    // Which list ("search", "quicklink", "snippet", "alias"), where in it, and its fields. Saving
+    // returns what's wrong with it, or nothing when it was saved.
+    callback entry-saved(string, int, string, string, string) -> string;
+    callback entry-added(string);
+    callback entry-removed(string, int);
+    callback entry-cancelled(string, int);
+    // File search's lists ("folders", "include", "exclude", "exclude_regex").
+    callback list-committed(string, int, string);
     callback list-add(string);
     callback list-remove(string, int);
     callback index-now();
@@ -665,20 +61,738 @@ export component SettingsWindow inherits Window {
     // A kept thing by key ("ranking", "clipboard", …, "all"): shown in the file manager, or deleted.
     callback data-show(string);
     callback data-delete(string);
-    // Where the edges are dragged to resize a window without the system's frame: "n", "se", …
-    callback resize(string);
     callback check-updates();
     callback open-file();
+}
+
+component Page inherits VerticalLayout {
+    spacing: 18px;
+    alignment: start;
+}
+
+// A heading and the cards under it.
+component Section inherits VerticalLayout {
+    spacing: 3px;
+}
+
+component Heading inherits GroupTitle {
+    height: 27px;
+    vertical-alignment: top;
+}
+
+// Words in a card of their own.
+component NoteCard inherits Card {
+    in property <string> text;
+    HorizontalLayout {
+        padding: 16px;
+        Note {
+            text: root.text;
+            color: Look.ink;
+        }
+    }
+}
+
+component GeneralPage inherits Page {
+    Section {
+        Heading {
+            text: "Shortcut";
+        }
+
+        Card {
+            min-height: 68px;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 14px;
+                CardIcon {
+                    source: @image-url("icons/tendril.svg");
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 1px;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: "Open Tendril with";
+                        color: Look.ink;
+                        font-size: Look.text;
+                    }
+
+                    Text {
+                        text: Prefs.recording ? "Press the keys you'd like. Esc stops." : Prefs.shortcut-note;
+                        color: Prefs.shortcut-ok || Prefs.recording ? Look.ink-2 : Look.danger;
+                        font-size: 12px;
+                        overflow: elide;
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 4px;
+                    for key in Prefs.shortcut-keys: VerticalLayout {
+                        alignment: center;
+                        Keycap {
+                            label: key;
+                            strong: true;
+                            big: true;
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Button {
+                        label: Prefs.recording ? "Stop" : "Change";
+                        primary: Prefs.recording;
+                        clicked => {
+                            if Prefs.recording {
+                                Prefs.stop-recording();
+                            } else {
+                                Prefs.start-recording();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Groups {
+        groups: Prefs.general;
+        chosen(key, index) => {
+            Prefs.chosen(key, index);
+        }
+    }
+}
+
+component AppearancePage inherits Page {
+    Section {
+        Heading {
+            text: "Theme";
+        }
+
+        if Look.fluent: Note {
+            text: "Tendril takes Windows' own greys and accent, so here a theme picks light or dark.";
+            font-size: 12px;
+        }
+        Rectangle {
+            height: 6px;
+        }
+
+        SwatchGrid {
+            swatches: Prefs.themes;
+            current: Prefs.theme;
+            picked(i) => {
+                Prefs.chosen("theme", i);
+            }
+        }
+    }
+
+    Groups {
+        groups: Prefs.look;
+        chosen(key, index) => {
+            Prefs.chosen(key, index);
+        }
+    }
+
+    Groups {
+        groups: Prefs.layout;
+        chosen(key, index) => {
+            Prefs.chosen(key, index);
+        }
+    }
+}
+
+component SearchPage inherits Page {
+    Section {
+        Heading {
+            text: "Search engines";
+        }
+
+        Note {
+            text: "Offered under your results, as Search Google and the like. The one you pick most comes first.";
+            font-size: 12px;
+        }
+
+        Rectangle {
+            height: 6px;
+        }
+
+        EntryList {
+            entries: Prefs.engines;
+            icon: @image-url("icons/globe.svg");
+            name-label: "Name";
+            name-placeholder: "Google";
+            value-label: "Address";
+            value-placeholder: "https://www.google.com/search?q={query}";
+            hint: "Put {query} where the search words go.";
+            add-label: "Add Search Engine";
+            empty: "None yet: what you type can't be searched for on the web.";
+            saved(i, name, keyword, value) => {
+                return Prefs.entry-saved("search", i, name, keyword, value);
+            }
+            added => {
+                Prefs.entry-added("search");
+            }
+            removed(i) => {
+                Prefs.entry-removed("search", i);
+            }
+            cancelled(i) => {
+                Prefs.entry-cancelled("search", i);
+            }
+        }
+    }
+
+    Section {
+        Heading {
+            text: "Quicklinks";
+        }
+
+        Note {
+            text: "A page, folder or file you open by name. With {query} in its address, type its keyword and some words to fill them in: gh bluejutzu/tendril.";
+            font-size: 12px;
+        }
+
+        Rectangle {
+            height: 6px;
+        }
+
+        EntryList {
+            entries: Prefs.links;
+            icon: @image-url("icons/link.svg");
+            name-label: "Name";
+            name-placeholder: "GitHub repository";
+            keyword-label: "Keyword";
+            value-label: "Address or folder";
+            value-placeholder: "https://github.com/{raw}";
+            hint: "{query} is what you type, made safe for an address; {raw} is it as typed. Folders work too, like ~/Projects.";
+            add-label: "Add Quicklink";
+            empty: "None yet.";
+            saved(i, name, keyword, value) => {
+                return Prefs.entry-saved("quicklink", i, name, keyword, value);
+            }
+            added => {
+                Prefs.entry-added("quicklink");
+            }
+            removed(i) => {
+                Prefs.entry-removed("quicklink", i);
+            }
+            cancelled(i) => {
+                Prefs.entry-cancelled("quicklink", i);
+            }
+        }
+    }
+
+    Section {
+        Heading {
+            text: "Aliases";
+        }
+
+        Note {
+            text: "Your own word for an app, command, snippet or quicklink: type it and that comes first. To add one, select something in Tendril, press Ctrl K and choose Set Alias.";
+            font-size: 12px;
+        }
+
+        Rectangle {
+            height: 6px;
+        }
+
+        EntryList {
+            entries: Prefs.aliases;
+            icon: @image-url("icons/star.svg");
+            name-label: "Word";
+            name-placeholder: "ps";
+            empty: "None yet.";
+            saved(i, name, keyword, value) => {
+                return Prefs.entry-saved("alias", i, name, keyword, value);
+            }
+            removed(i) => {
+                Prefs.entry-removed("alias", i);
+            }
+            cancelled(i) => {
+                Prefs.entry-cancelled("alias", i);
+            }
+        }
+    }
+}
+
+component SnippetsPage inherits Page {
+    Section {
+        Note {
+            text: "Text you paste by finding it by name or keyword. {date}, {time} and {clipboard} are filled in as it's pasted.";
+        }
+
+        Rectangle {
+            height: 10px;
+        }
+
+        EntryList {
+            entries: Prefs.snippets;
+            icon: @image-url("icons/copy.svg");
+            name-label: "Name";
+            name-placeholder: "Sign-off";
+            keyword-label: "Keyword";
+            value-label: "Text";
+            value-placeholder: "Thanks,\nSam";
+            multiline: true;
+            add-label: "Add Snippet";
+            empty: "None yet.";
+            saved(i, name, keyword, value) => {
+                return Prefs.entry-saved("snippet", i, name, keyword, value);
+            }
+            added => {
+                Prefs.entry-added("snippet");
+            }
+            removed(i) => {
+                Prefs.entry-removed("snippet", i);
+            }
+            cancelled(i) => {
+                Prefs.entry-cancelled("snippet", i);
+            }
+        }
+    }
+}
+
+component FilesPage inherits Page {
+    property <bool> advanced;
+    Card {
+        min-height: 68px;
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 14px;
+            CardIcon {
+                source: @image-url("icons/refresh.svg");
+            }
+
+            Label {
+                title: "Index";
+                about: Prefs.files-status;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    label: "Index Now";
+                    clicked => {
+                        Prefs.index-now();
+                    }
+                }
+            }
+        }
+    }
+
+    Groups {
+        groups: Prefs.files;
+        chosen(key, index) => {
+            Prefs.chosen(key, index);
+        }
+    }
+
+    TextList {
+        title: "Folders";
+        about: Prefs.folders.length == 0 ? "None listed, so your usual folders are looked through: Desktop, Documents, Downloads, Pictures, Music and Videos." : "Looked through, and the folders inside them.";
+        entries: Prefs.folders;
+        icon: @image-url("icons/folder.svg");
+        placeholder: "~/Projects or D:/Work";
+        browse-label: "Choose Folder…";
+        add-label: "Type a Path";
+        browse => {
+            Prefs.pick-folder();
+        }
+        committed(i, t) => {
+            Prefs.list-committed("folders", i, t);
+        }
+        add => {
+            Prefs.list-add("folders");
+        }
+        remove(i) => {
+            Prefs.list-remove("folders", i);
+        }
+    }
+
+    Section {
+        Disclosure {
+            title: "Patterns";
+            about: "Only some kinds of file, or folders left out by name or pattern";
+            icon: @image-url("icons/file.svg");
+            open <=> root.advanced;
+        }
+
+        if root.advanced: VerticalLayout {
+            spacing: 28px;
+            padding-top: 20px;
+            TextList {
+                title: "Left out";
+                about: "Written like a .gitignore line: node_modules is any file or folder by that name, *.log any name ending so, ~/Downloads/old that one folder.";
+                entries: Prefs.exclude;
+                icon: @image-url("icons/file.svg");
+                placeholder: "node_modules";
+                add-label: "Add Pattern";
+                committed(i, t) => {
+                    Prefs.list-committed("exclude", i, t);
+                }
+                add => {
+                    Prefs.list-add("exclude");
+                }
+                remove(i) => {
+                    Prefs.list-remove("exclude", i);
+                }
+            }
+
+            TextList {
+                title: "Only these files";
+                about: "Also like a .gitignore line, such as *.pdf. With none, every file is found. Folders are always found.";
+                entries: Prefs.include;
+                icon: @image-url("icons/file.svg");
+                placeholder: "*.pdf";
+                add-label: "Add Pattern";
+                committed(i, t) => {
+                    Prefs.list-committed("include", i, t);
+                }
+                add => {
+                    Prefs.list-add("include");
+                }
+                remove(i) => {
+                    Prefs.list-remove("include", i);
+                }
+            }
+
+            TextList {
+                title: "Left out by regular expression";
+                about: "Matched against the whole path, written with / between folders on every system.";
+                entries: Prefs.exclude-regex;
+                icon: @image-url("icons/file.svg");
+                placeholder: "/build/";
+                add-label: "Add Expression";
+                committed(i, t) => {
+                    Prefs.list-committed("exclude_regex", i, t);
+                }
+                add => {
+                    Prefs.list-add("exclude_regex");
+                }
+                remove(i) => {
+                    Prefs.list-remove("exclude_regex", i);
+                }
+            }
+        }
+    }
+}
+
+component PrivacyPage inherits Page {
+    Note {
+        text: "Everything Tendril keeps stays on this computer. Nothing is collected about you, and only the two things under What goes online are sent anywhere.";
+    }
+
+    if Prefs.data-note != "": Text {
+        text: Prefs.data-note;
+        color: Look.good;
+        font-size: Look.text;
+        wrap: word-wrap;
+    }
+
+    Groups {
+        groups: Prefs.kept;
+        chosen(key, index) => {
+            Prefs.chosen(key, index);
+        }
+    }
+
+    Section {
+        Heading {
+            text: "On this computer";
+        }
+
+        for item in Prefs.stored: Card {
+            min-height: 68px;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                spacing: 14px;
+                CardIcon {
+                    source: item.key == "ranking" ? @image-url("icons/star.svg")
+                        : item.key == "settings" ? @image-url("icons/settings.svg")
+                        : item.key == "clipboard" ? @image-url("icons/clipboard.svg")
+                        : item.key == "files" ? @image-url("icons/folder.svg")
+                        : item.key == "apps" ? @image-url("icons/app.svg")
+                        : item.key == "icons" ? @image-url("icons/globe.svg")
+                        : @image-url("icons/file.svg");
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    spacing: 1px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Text {
+                            text: item.title;
+                            color: Look.ink;
+                            font-size: Look.text;
+                        }
+
+                        Text {
+                            text: item.size;
+                            color: Look.ink-3;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Text {
+                        text: item.about;
+                        color: Look.ink-2;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Button {
+                        label: "Show";
+                        clicked => {
+                            Prefs.data-show(item.key);
+                        }
+                    }
+                }
+
+                if item.action != "": VerticalLayout {
+                    alignment: center;
+                    Button {
+                        label: item.action;
+                        danger: true;
+                        clicked => {
+                            Prefs.data-delete(item.key);
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            alignment: start;
+            padding-top: 8px;
+            Button {
+                label: "Delete Everything but Settings";
+                danger: true;
+                clicked => {
+                    Prefs.data-delete("all");
+                }
+            }
+        }
+    }
+
+    Section {
+        Heading {
+            text: "How results are ordered";
+        }
+
+        NoteCard {
+            text: "Names that start with what you typed come first, then names that contain it. Then what you open more often moves up, and older habits fade over a few weeks. What you picked the last time you typed exactly the same thing goes straight to the top, and your aliases always come first.";
+        }
+
+        NoteCard {
+            text: "Files are ordered by name the same way, then by shorter paths; ones you opened lately from Tendril come first.";
+        }
+    }
+
+    Section {
+        Heading {
+            text: "What goes online";
+        }
+
+        NoteCard {
+            text: "Updates: every six hours while Tendril runs, GitHub is asked for the newest version. Turn Updates off in General and nothing is asked.";
+        }
+
+        NoteCard {
+            text: "Website icons: each quicklink's own site is asked once for its icon, and no other site hears about it. Turn them off above and none are fetched.";
+        }
+
+        NoteCard {
+            text: "Searches and links open in your browser. What you type in Tendril, your files and your clipboard never leave this computer.";
+        }
+    }
+}
+
+component AboutPage inherits Page {
+    Card {
+        HorizontalLayout {
+            padding: 20px;
+            spacing: 20px;
+            // The mark, drawn from its SVG so it's sharp at any scale.
+            Image {
+                width: 56px;
+                height: 56px;
+                source: @image-url("../assets/tendril.svg");
+            }
+
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                horizontal-stretch: 1;
+                Text {
+                    text: "Tendril";
+                    color: Look.ink;
+                    font-size: 20px;
+                    font-weight: 600;
+                }
+
+                Text {
+                    text: "Version " + Prefs.version;
+                    color: Look.ink-2;
+                    font-size: 12px;
+                }
+
+                if Prefs.update-note != "": Text {
+                    text: Prefs.update-note;
+                    color: Look.ink-2;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    label: "Check for Updates";
+                    clicked => {
+                        Prefs.check-updates();
+                    }
+                }
+            }
+        }
+    }
+
+    Section {
+        NoteCard {
+            text: "A keyboard launcher. No web views, no tracking. Made by Loam, alongside Blight. GPL-3.0.";
+        }
+
+        Card {
+            min-height: 68px;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 14px;
+                CardIcon {
+                    source: @image-url("icons/file.svg");
+                }
+
+                Label {
+                    title: "Settings file";
+                    about: "Everything here, as text you can edit";
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Button {
+                        label: "Open";
+                        clicked => {
+                            Prefs.open-file();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component FoundPage inherits Page {
+    in property <string> search;
+    if Prefs.found.length == 0: Note {
+        text: "No settings match “" + root.search + "”. Search engines, quicklinks, snippets and aliases are on the Search and Snippets pages.";
+    }
+    Groups {
+        groups: Prefs.found;
+        chosen(key, index) => {
+            Prefs.chosen(key, index);
+        }
+    }
+}
+
+struct PageName {
+    label: string,
+    icon: image,
+}
+
+export component SettingsWindow inherits Window {
+    title: "Tendril Settings";
+    icon: @image-url("../assets/tendril-256.png");
+    // Opens at this size; drag an edge to change it.
+    preferred-width: 1100px;
+    preferred-height: 780px;
+    min-width: 760px;
+    min-height: 500px;
+    // Without the system's frame, Tendril draws its own (settings.rs says where).
+    no-frame: frameless;
+    background: Look.mica || corner > 0 ? transparent : Look.base;
+    default-font-family: Look.font;
+    default-font-size: Look.text;
+
+    // The page showing (0 General … 6 About; 99 what the search box found).
+    in-out property <int> tab;
+    in-out property <string> search;
+    callback searched(string);
+    // Going to a page leaves the search.
+    changed tab => {
+        if root.tab != 99 && root.search != "" {
+            root.search = "";
+        }
+    }
+    // Recording a shortcut takes the keys, wherever they were.
+    in-out property <bool> recording <=> Prefs.recording;
+    changed recording => {
+        if root.recording {
+            keys.focus();
+        }
+    }
+    callback record(string, bool, bool, bool, bool) -> bool;
+
+    in property <bool> frameless;
+    // Rounded by Slint (Linux); Windows 11 and macOS round windows themselves.
+    in property <length> corner;
+    // Room at the top for the system's own buttons (macOS).
+    in property <length> top-inset;
+    property <length> bar: 48px;
+    // The side list as icons only, by the three lines at its top.
+    property <bool> folded;
+
+    in property <bool> confirm-open;
+    in property <string> confirm-title;
+    in property <string> confirm-message;
+    in property <string> confirm-label;
+    in property <image> confirm-icon;
+    in property <bool> confirm-danger;
+    in property <string> confirm-cancel: "Cancel";
     callback answer(bool);
     callback dismiss();
     callback drag();
     callback minimize();
+    callback maximize();
+    // Where the edges are dragged to resize a window without the system's frame: "n", "se", …
+    callback resize(string);
+
+    // About is the seventh, at the bottom of the list.
+    property <[PageName]> pages: [
+        { label: "General", icon: @image-url("icons/settings.svg") },
+        { label: "Appearance", icon: @image-url("icons/palette.svg") },
+        { label: "Search", icon: @image-url("icons/globe.svg") },
+        { label: "Snippets", icon: @image-url("icons/copy.svg") },
+        { label: "Files", icon: @image-url("icons/folder.svg") },
+        { label: "Privacy", icon: @image-url("icons/lock.svg") },
+    ];
+    property <int> count: 7;
 
     forward-focus: keys;
     Rectangle {
         border-radius: root.corner;
         clip: root.corner > 0;
-        background: Look.mica ? transparent : Look.fluent ? Look.base : Theme.panel;
+        background: Look.mica ? transparent : Look.base;
         border-width: root.corner > 0 ? 1px : 0px;
         border-color: Theme.line;
 
@@ -694,12 +808,10 @@ export component SettingsWindow inherits Window {
                 }
                 if root.recording {
                     if e.text == Key.Escape {
-                        root.stop-recording();
+                        Prefs.stop-recording();
                         return accept;
                     }
-                    if root.record(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift, e.modifiers.meta) {
-                        return accept;
-                    }
+                    root.record(e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift, e.modifiers.meta);
                     return accept;
                 }
                 // Esc in a search clears it first; then it closes the window.
@@ -712,941 +824,196 @@ export component SettingsWindow inherits Window {
                     root.dismiss();
                     return accept;
                 }
-                // Tabs from the keyboard: Ctrl Tab and Ctrl Shift Tab, Ctrl 1 to 9 (the first nine), or ↑ ↓ when no
+                // Pages from the keyboard: Ctrl Tab and Ctrl Shift Tab, Ctrl 1 to 7, or ↑ ↓ when no
                 // field has the keys.
                 if e.modifiers.control && e.text == Key.Tab && !e.modifiers.shift {
-                    root.tab = Math.mod(root.tab + 1, 10);
+                    root.tab = Math.mod(root.tab + 1, root.count);
                     return accept;
                 }
                 if e.modifiers.control && (e.text == Key.Backtab || (e.text == Key.Tab && e.modifiers.shift)) {
-                    root.tab = Math.mod(root.tab + 9, 10);
+                    root.tab = Math.mod(root.tab + root.count - 1, root.count);
                     return accept;
                 }
-                if e.modifiers.control && (e.text == "1" || e.text == "2" || e.text == "3" || e.text == "4" || e.text == "5" || e.text == "6" || e.text == "7" || e.text == "8" || e.text == "9") {
+                if e.modifiers.control && e.text.is-float() && e.text.to-float() >= 1 && e.text.to-float() <= root.count {
                     root.tab = e.text.to-float() - 1;
                     return accept;
                 }
                 if keys.has-focus && e.text == Key.DownArrow {
-                    root.tab = min(root.tab + 1, 9);
+                    root.tab = Math.min(root.tab + 1, root.count - 1);
                     return accept;
                 }
                 if keys.has-focus && e.text == Key.UpArrow {
-                    root.tab = max(root.tab - 1, 0);
+                    root.tab = Math.max(root.tab - 1, 0);
                     return accept;
                 }
                 reject
             }
 
-            HorizontalLayout {
-                // The tabs.
-                Rectangle {
-                    width: Look.fluent ? 220px : 196px;
-                    // Windows' pane sits on the window itself.
-                    background: Look.fluent ? transparent : Theme.dark ? Theme.sunken : Theme.bg;
-                    // The software renderer doesn't clip to rounded corners, so the sidebar
-                    // rounds its own.
-                    border-top-left-radius: root.corner;
-                    border-bottom-left-radius: root.corner;
-                    VerticalLayout {
-                        padding: Look.fluent ? 6px : 12px;
-                        padding-left: Look.fluent ? 6px : 12px;
-                        padding-top: Look.fluent ? root.bar : root.frameless ? 8px : 16px + root.top-inset;
-                        spacing: 2px;
-                        alignment: start;
-                        // Windows puts the name in the title bar instead.
-                        if !Look.fluent: Text {
-                            text: "Settings";
-                            color: Theme.ink;
-                            font-size: 15px;
-                            font-weight: 600;
-                            height: 34px;
-                            vertical-alignment: center;
-                            x: 10px;
-                        }
-
-                        // Finds a setting on any tab.
-                        Field {
-                            text <=> root.search;
-                            placeholder: "Search settings";
-                            edited(t) => {
-                                root.searched(t);
+            VerticalLayout {
+                // The title bar, where the system draws none: drag anywhere along it, double-click
+                // to maximise. The search box sits in the middle of it.
+                if root.frameless: Rectangle {
+                    height: root.bar;
+                    TouchArea {
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                root.drag();
                             }
                         }
-
-                        Rectangle {
-                            height: 6px;
-                        }
-
-                        Tab {
-                            label: "General";
-                            icon: @image-url("icons/settings.svg");
-                            selected: root.tab == 0;
-                            clicked => {
-                                root.tab = 0;
-                            }
-                        }
-
-                        Tab {
-                            label: "Appearance";
-                            icon: @image-url("icons/palette.svg");
-                            selected: root.tab == 1;
-                            clicked => {
-                                root.tab = 1;
-                            }
-                        }
-
-                        Tab {
-                            label: "Layout";
-                            icon: @image-url("icons/columns.svg");
-                            selected: root.tab == 2;
-                            clicked => {
-                                root.tab = 2;
-                            }
-                        }
-
-                        Tab {
-                            label: "Search Engines";
-                            icon: @image-url("icons/globe.svg");
-                            selected: root.tab == 3;
-                            clicked => {
-                                root.tab = 3;
-                            }
-                        }
-
-                        Tab {
-                            label: "Quicklinks";
-                            icon: @image-url("icons/link.svg");
-                            selected: root.tab == 4;
-                            clicked => {
-                                root.tab = 4;
-                            }
-                        }
-
-                        Tab {
-                            label: "Snippets";
-                            icon: @image-url("icons/copy.svg");
-                            selected: root.tab == 5;
-                            clicked => {
-                                root.tab = 5;
-                            }
-                        }
-
-                        Tab {
-                            label: "Aliases";
-                            icon: @image-url("icons/link.svg");
-                            selected: root.tab == 6;
-                            clicked => {
-                                root.tab = 6;
-                            }
-                        }
-
-                        Tab {
-                            label: "Files";
-                            icon: @image-url("icons/folder.svg");
-                            selected: root.tab == 7;
-                            clicked => {
-                                root.tab = 7;
-                            }
-                        }
-
-                        Tab {
-                            label: "Privacy & Data";
-                            icon: @image-url("icons/lock.svg");
-                            selected: root.tab == 8;
-                            clicked => {
-                                root.tab = 8;
-                            }
-                        }
-
-                        Tab {
-                            label: "About";
-                            icon: @image-url("icons/tendril.svg");
-                            selected: root.tab == 9;
-                            clicked => {
-                                root.tab = 9;
-                            }
+                        double-clicked => {
+                            root.maximize();
                         }
                     }
 
-                    if !Look.fluent: Rectangle {
-                        x: parent.width - 1px;
-                        width: 1px;
-                        background: Theme.line;
+                    Image {
+                        x: 18px;
+                        y: (parent.height - self.height) / 2;
+                        width: 16px;
+                        height: 16px;
+                        source: @image-url("../assets/tendril-small.svg");
+                    }
+
+                    Text {
+                        x: 46px;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        text: "Tendril Settings";
+                        color: Look.ink;
+                        font-size: 12px;
+                    }
+
+                    Field {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: min(380px, parent.width - 440px);
+                        search: true;
+                        text <=> root.search;
+                        placeholder: "Search settings";
+                        edited(t) => {
+                            root.searched(t);
+                        }
+                    }
+
+                    CaptionButton {
+                        x: parent.width - 138px;
+                        y: 0;
+                        kind: "min";
+                        clicked => {
+                            root.minimize();
+                        }
+                    }
+
+                    CaptionButton {
+                        x: parent.width - 92px;
+                        y: 0;
+                        kind: "max";
+                        clicked => {
+                            root.maximize();
+                        }
+                    }
+
+                    CaptionButton {
+                        x: parent.width - 46px;
+                        y: 0;
+                        kind: "close";
+                        clicked => {
+                            root.dismiss();
+                        }
                     }
                 }
 
-                // The tab's page.
-                VerticalLayout {
-                    horizontal-stretch: 1;
+                HorizontalLayout {
+                    // The pages.
                     Rectangle {
-                        height: root.bar;
+                        width: root.folded ? 60px : 250px;
+                        background: Look.sidebar;
+                        // The software renderer doesn't clip to rounded corners, so the side rounds its own.
+                        border-bottom-left-radius: root.corner;
+                        border-top-left-radius: root.frameless ? 0 : root.corner;
+                        VerticalLayout {
+                            padding: 8px;
+                            padding-top: root.frameless ? 4px : 12px + root.top-inset;
+                            spacing: 4px;
+                            // Without a title bar, the search box goes at the top of the list.
+                            if !root.frameless && !root.folded: Field {
+                                text <=> root.search;
+                                search: true;
+                                placeholder: "Search settings";
+                                edited(t) => {
+                                    root.searched(t);
+                                }
+                            }
+                            Fold {
+                                clicked => {
+                                    root.folded = !root.folded;
+                                }
+                            }
+
+                            for page[i] in root.pages: NavItem {
+                                label: page.label;
+                                icon: page.icon;
+                                folded: root.folded;
+                                selected: root.tab == i;
+                                clicked => {
+                                    root.tab = i;
+                                }
+                            }
+                            Rectangle {
+                                vertical-stretch: 1;
+                            }
+
+                            NavItem {
+                                label: "About";
+                                icon: @image-url("icons/tendril.svg");
+                                folded: root.folded;
+                                selected: root.tab == 6;
+                                clicked => {
+                                    root.tab = 6;
+                                }
+                            }
+                        }
+
+                        if !Look.fluent: Rectangle {
+                            x: parent.width - 1px;
+                            width: 1px;
+                            background: Theme.line;
+                        }
                     }
 
-                    page := Flickable {
+                    // The page.
+                    Flickable {
                         horizontal-stretch: 1;
                         content-height: max(content.preferred-height, self.height);
-                        content := VerticalLayout {
-                            padding: 28px;
-                            padding-left: Look.fluent ? 20px : 28px;
-                            padding-top: Look.fluent ? 4px : root.frameless ? 6px : 24px;
-                            spacing: Look.fluent ? 20px : 18px;
-                            alignment: start;
-                            Text {
-                                text: root.tab == 99 ? "Search" : root.tab == 0 ? "General" : root.tab == 1 ? "Appearance" : root.tab == 2 ? "Layout" : root.tab == 3 ? "Search Engines" : root.tab == 4 ? "Quicklinks" : root.tab == 5 ? "Snippets" : root.tab == 6 ? "Aliases" : root.tab == 7 ? "Files" : root.tab == 8 ? "Privacy & Data" : "About";
-                                color: Theme.ink;
-                                // Windows' page titles are large.
-                                font-size: Look.fluent ? 28px : 20px;
-                                font-weight: 600;
-                            }
-
-                            if root.tab == 0: VerticalLayout {
-                                spacing: 8px;
-                                padding-bottom: 12px;
-                                GroupTitle {
-                                    text: "Shortcut";
-                                }
-
-                                Card {
-                                    height: 64px;
-                                    HorizontalLayout {
-                                        padding-left: 16px;
-                                        padding-right: 14px;
-                                        spacing: 12px;
-                                        VerticalLayout {
-                                            alignment: center;
-                                            spacing: 2px;
-                                            horizontal-stretch: 1;
-                                            Text {
-                                                text: "Open Tendril with";
-                                                color: Theme.ink;
-                                                font-size: 13px;
-                                                font-weight: 500;
-                                            }
-
-                                            Text {
-                                                text: root.recording ? "Press the keys you'd like. Esc stops." : root.shortcut-note;
-                                                color: root.shortcut-ok || root.recording ? Theme.ink-3 : Theme.red;
-                                                font-size: 12px;
-                                                overflow: elide;
-                                            }
-                                        }
-
-                                        HorizontalLayout {
-                                            alignment: end;
-                                            spacing: 4px;
-                                            for key in root.shortcut-keys: VerticalLayout {
-                                                alignment: center;
-                                                Keycap {
-                                                    label: key;
-                                                    strong: true;
-                                                    big: true;
-                                                }
-                                            }
-                                        }
-
-                                        VerticalLayout {
-                                            alignment: center;
-                                            Button {
-                                                label: root.recording ? "Stop" : "Change";
-                                                primary: root.recording;
-                                                clicked => {
-                                                    if root.recording {
-                                                        root.stop-recording();
-                                                    } else {
-                                                        root.start-recording();
-                                                        keys.focus();
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Tab 99: what the search box found, grouped by the tab it's on.
-                            if root.tab == 99 && root.found.length == 0: Text {
-                                text: "No settings match “" + root.search + "”. Search engines, quicklinks, snippets and aliases have tabs of their own.";
-                                color: Look.fluent ? Look.ink-2 : Theme.ink-2;
-                                font-size: 13px;
-                                wrap: word-wrap;
-                            }
-
-                            if root.tab == 99: Groups {
-                                groups: root.found;
-                                chosen(key, index) => {
-                                    root.chosen(key, index);
-                                }
-                            }
-
-                            if root.tab == 0: Groups {
-                                groups: root.general;
-                                chosen(key, index) => {
-                                    root.chosen(key, index);
-                                }
-                            }
-
-                            if root.tab == 1: Groups {
-                                groups: root.look;
-                                chosen(key, index) => {
-                                    root.chosen(key, index);
-                                }
-                            }
-
-                            if root.tab == 2: Groups {
-                                groups: root.layout;
-                                chosen(key, index) => {
-                                    root.chosen(key, index);
-                                }
-                            }
-
-                            if root.tab == 3: VerticalLayout {
-                                spacing: 10px;
+                        content := HorizontalLayout {
+                            padding-left: 24px;
+                            padding-right: 24px;
+                            padding-top: root.frameless ? 12px : 20px + root.top-inset;
+                            padding-bottom: 40px;
+                            VerticalLayout {
+                                spacing: 24px;
+                                alignment: start;
+                                horizontal-stretch: 1;
+                                max-width: 1000px;
                                 Text {
-                                    text: "Offered under your results as \"Search Google\" and the like. {query} is what you typed.";
-                                    color: Theme.ink-3;
-                                    font-size: 12px;
-                                    wrap: word-wrap;
+                                    text: root.tab == 99 ? "Search" : root.tab == 6 ? "About" : root.pages[root.tab].label;
+                                    color: Look.ink;
+                                    font-size: 24px;
+                                    font-weight: 600;
                                 }
 
-                                for engine[i] in root.engines: Card {
-                                    HorizontalLayout {
-                                        padding: 10px;
-                                        spacing: 8px;
-                                        Field {
-                                            width: 150px;
-                                            text: engine.name;
-                                            placeholder: "Name";
-                                            edited(t) => {
-                                                root.engine-edited(i, "name", t);
-                                            }
-                                        }
-
-                                        Field {
-                                            horizontal-stretch: 1;
-                                            text: engine.url;
-                                            placeholder: "https://example.com/search?q={query}";
-                                            edited(t) => {
-                                                root.engine-edited(i, "url", t);
-                                            }
-                                        }
-
-                                        Button {
-                                            label: "Remove";
-                                            clicked => {
-                                                root.engine-remove(i);
-                                            }
-                                        }
-                                    }
-                                }
-
-                                HorizontalLayout {
-                                    alignment: start;
-                                    Button {
-                                        label: "Add Search Engine";
-                                        clicked => {
-                                            root.engine-add();
-                                        }
-                                    }
-                                }
-                            }
-
-                            if root.tab == 4: VerticalLayout {
-                                spacing: 10px;
-                                Text {
-                                    text: "Type the keyword, a space and some text: {query} is that text made safe for a web address, {raw} is it as typed. A link with neither is a bookmark you find by name. Folders work too, like ~/Projects.";
-                                    color: Theme.ink-3;
-                                    font-size: 12px;
-                                    wrap: word-wrap;
-                                }
-
-                                for link[i] in root.links: Card {
-                                    HorizontalLayout {
-                                        padding: 10px;
-                                        spacing: 8px;
-                                        Field {
-                                            width: 150px;
-                                            text: link.name;
-                                            placeholder: "Name";
-                                            edited(t) => {
-                                                root.link-edited(i, "name", t);
-                                            }
-                                        }
-
-                                        Field {
-                                            width: 80px;
-                                            text: link.keyword;
-                                            placeholder: "Keyword";
-                                            edited(t) => {
-                                                root.link-edited(i, "keyword", t);
-                                            }
-                                        }
-
-                                        Field {
-                                            horizontal-stretch: 1;
-                                            text: link.url;
-                                            placeholder: "https://github.com/{raw}";
-                                            edited(t) => {
-                                                root.link-edited(i, "url", t);
-                                            }
-                                        }
-
-                                        Button {
-                                            label: "Remove";
-                                            clicked => {
-                                                root.link-remove(i);
-                                            }
-                                        }
-                                    }
-                                }
-
-                                HorizontalLayout {
-                                    alignment: start;
-                                    Button {
-                                        label: "Add Quicklink";
-                                        clicked => {
-                                            root.link-add();
-                                        }
-                                    }
-                                }
-                            }
-
-                            if root.tab == 5: VerticalLayout {
-                                spacing: 10px;
-                                Text {
-                                    text: "Text you paste by finding it by name or keyword. {date}, {time} and {clipboard} are filled in as it's pasted, and \\n starts a new line.";
-                                    color: Theme.ink-3;
-                                    font-size: 12px;
-                                    wrap: word-wrap;
-                                }
-
-                                for snippet[i] in root.snippets: Card {
-                                    HorizontalLayout {
-                                        padding: 10px;
-                                        spacing: 8px;
-                                        Field {
-                                            width: 150px;
-                                            text: snippet.name;
-                                            placeholder: "Name";
-                                            edited(t) => {
-                                                root.snippet-edited(i, "name", t);
-                                            }
-                                        }
-
-                                        Field {
-                                            width: 80px;
-                                            text: snippet.keyword;
-                                            placeholder: "Keyword";
-                                            edited(t) => {
-                                                root.snippet-edited(i, "keyword", t);
-                                            }
-                                        }
-
-                                        Field {
-                                            horizontal-stretch: 1;
-                                            text: snippet.url;
-                                            placeholder: "Thanks,\\nSam";
-                                            edited(t) => {
-                                                root.snippet-edited(i, "text", t);
-                                            }
-                                        }
-
-                                        Button {
-                                            label: "Remove";
-                                            clicked => {
-                                                root.snippet-remove(i);
-                                            }
-                                        }
-                                    }
-                                }
-
-                                HorizontalLayout {
-                                    alignment: start;
-                                    Button {
-                                        label: "Add Snippet";
-                                        clicked => {
-                                            root.snippet-add();
-                                        }
-                                    }
-                                }
-                            }
-
-                            if root.tab == 6: VerticalLayout {
-                                spacing: 10px;
-                                Text {
-                                    text: "Your own word for an app, command, snippet or quicklink: type it and that comes first. To add one, select something in Tendril, press Ctrl K and choose Set Alias.";
-                                    color: Theme.ink-3;
-                                    font-size: 12px;
-                                    wrap: word-wrap;
-                                }
-
-                                if root.aliases.length == 0: Text {
-                                    text: "No aliases yet.";
-                                    color: Theme.ink-2;
-                                    font-size: 13px;
-                                }
-
-                                for alias[i] in root.aliases: Card {
-                                    HorizontalLayout {
-                                        padding: 10px;
-                                        padding-left: 14px;
-                                        spacing: 10px;
-                                        Field {
-                                            width: 120px;
-                                            text: alias.keyword;
-                                            placeholder: "Word";
-                                            edited(t) => {
-                                                root.alias-edited(i, t);
-                                            }
-                                        }
-
-                                        Text {
-                                            horizontal-stretch: 1;
-                                            text: "opens " + alias.name;
-                                            color: Look.fluent ? Look.ink : Theme.ink;
-                                            font-size: 13px;
-                                            vertical-alignment: center;
-                                            overflow: elide;
-                                        }
-
-                                        Button {
-                                            label: "Remove";
-                                            clicked => {
-                                                root.alias-remove(i);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            if root.tab == 7: VerticalLayout {
-                                spacing: 18px;
-                                Card {
-                                    height: 64px;
-                                    HorizontalLayout {
-                                        padding-left: 16px;
-                                        padding-right: 14px;
-                                        spacing: 12px;
-                                        VerticalLayout {
-                                            alignment: center;
-                                            spacing: 2px;
-                                            horizontal-stretch: 1;
-                                            Text {
-                                                text: "Index";
-                                                color: Look.fluent ? Look.ink : Theme.ink;
-                                                font-size: 13px;
-                                                font-weight: 500;
-                                            }
-
-                                            Text {
-                                                text: root.files-status;
-                                                color: Look.fluent ? Look.ink-3 : Theme.ink-3;
-                                                font-size: 12px;
-                                                overflow: elide;
-                                            }
-                                        }
-
-                                        VerticalLayout {
-                                            alignment: center;
-                                            Button {
-                                                label: "Index Now";
-                                                clicked => {
-                                                    root.index-now();
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                Groups {
-                                    groups: root.files;
-                                    chosen(key, index) => {
-                                        root.chosen(key, index);
-                                    }
-                                }
-
-                                TextList {
-                                    title: "Folders";
-                                    about: root.folders.length == 0 ? "None listed, so your usual folders are looked through: Desktop, Documents, Downloads, Pictures, Music and Videos." : "Looked through for file search, and the folders inside them.";
-                                    entries: root.folders;
-                                    placeholder: "~/Projects or D:/Work";
-                                    browse-label: "Choose Folder…";
-                                    add-label: "Type a Path";
-                                    browse => {
-                                        root.pick-folder();
-                                    }
-                                    edited(i, t) => {
-                                        root.list-edited("folders", i, t);
-                                    }
-                                    add => {
-                                        root.list-add("folders");
-                                    }
-                                    remove(i) => {
-                                        root.list-remove("folders", i);
-                                    }
-                                }
-
-                                TextList {
-                                    title: "Only these files";
-                                    about: "Written like a .gitignore line, such as *.pdf. With none, every file is found. Folders are always found.";
-                                    entries: root.include;
-                                    placeholder: "*.pdf";
-                                    add-label: "Add Pattern";
-                                    edited(i, t) => {
-                                        root.list-edited("include", i, t);
-                                    }
-                                    add => {
-                                        root.list-add("include");
-                                    }
-                                    remove(i) => {
-                                        root.list-remove("include", i);
-                                    }
-                                }
-
-                                TextList {
-                                    title: "Left out";
-                                    about: "Written like a .gitignore line: node_modules is any file or folder by that name, *.log any name ending so, ~/Downloads/old that one folder.";
-                                    entries: root.exclude;
-                                    placeholder: "node_modules";
-                                    add-label: "Add Pattern";
-                                    edited(i, t) => {
-                                        root.list-edited("exclude", i, t);
-                                    }
-                                    add => {
-                                        root.list-add("exclude");
-                                    }
-                                    remove(i) => {
-                                        root.list-remove("exclude", i);
-                                    }
-                                }
-
-                                TextList {
-                                    title: "Left out by regular expression";
-                                    about: "Matched against the whole path, written with / between folders on every system.";
-                                    entries: root.exclude-regex;
-                                    placeholder: "/build/";
-                                    add-label: "Add Expression";
-                                    edited(i, t) => {
-                                        root.list-edited("exclude_regex", i, t);
-                                    }
-                                    add => {
-                                        root.list-add("exclude_regex");
-                                    }
-                                    remove(i) => {
-                                        root.list-remove("exclude_regex", i);
-                                    }
-                                }
-                            }
-
-                            if root.tab == 8: VerticalLayout {
-                                spacing: 10px;
-                                Text {
-                                    text: "Everything Tendril keeps stays on this computer, in the files below. Nothing is collected about you, and nothing is sent anywhere except the two things under What goes online.";
-                                    color: Look.fluent ? Look.ink-2 : Theme.ink-2;
-                                    font-size: 13px;
-                                    wrap: word-wrap;
-                                }
-
-                                if root.data-note != "": Text {
-                                    text: root.data-note;
-                                    color: Look.fluent ? Look.accent : Theme.green;
-                                    font-size: 12px;
-                                    wrap: word-wrap;
-                                }
-
-                                GroupTitle {
-                                    text: "How ranking works";
-                                }
-
-                                Card {
-                                    VerticalLayout {
-                                        padding: 16px;
-                                        spacing: 8px;
-                                        Text {
-                                            text: "When you type, apps and commands whose names match come first, and names that start with what you typed come before ones that only contain it. Words in a description count when a word starts with what you typed.";
-                                            color: Look.fluent ? Look.ink : Theme.ink;
-                                            font-size: 13px;
-                                            wrap: word-wrap;
-                                        }
-
-                                        Text {
-                                            text: "Then what you use moves up. Each time you open something from Tendril it gets a point: worth all of it today, 70% this week, 40% this month and 20% after that, so old habits fade. What you picked the last time you typed exactly the same thing goes straight to the top. Favourites you pinned stay where you put them.";
-                                            color: Look.fluent ? Look.ink : Theme.ink;
-                                            font-size: 13px;
-                                            wrap: word-wrap;
-                                        }
-
-                                        Text {
-                                            text: "Files are ranked by name: the exact name, then names starting with what you typed, then looser matches, then shorter paths. The last eight files you opened from Tendril are kept for Recent Files, unless you turn that off on the Files tab. Your aliases always come first.";
-                                            color: Look.fluent ? Look.ink : Theme.ink;
-                                            font-size: 13px;
-                                            wrap: word-wrap;
-                                        }
-
-                                        HorizontalLayout {
-                                            spacing: 12px;
-                                            padding-top: 4px;
-                                            VerticalLayout {
-                                                alignment: center;
-                                                horizontal-stretch: 1;
-                                                Text {
-                                                    text: root.ranking-path;
-                                                    color: Look.fluent ? Look.ink-3 : Theme.ink-3;
-                                                    font-size: 12px;
-                                                    overflow: elide;
-                                                }
-
-                                                Text {
-                                                    text: root.ranking-size;
-                                                    color: Look.fluent ? Look.ink-3 : Theme.ink-3;
-                                                    font-size: 12px;
-                                                }
-                                            }
-
-                                            VerticalLayout {
-                                                alignment: center;
-                                                Button {
-                                                    label: "Show";
-                                                    clicked => {
-                                                        root.data-show("ranking");
-                                                    }
-                                                }
-                                            }
-
-                                            VerticalLayout {
-                                                alignment: center;
-                                                Button {
-                                                    label: "Reset Ranking";
-                                                    clicked => {
-                                                        root.data-delete("ranking");
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                GroupTitle {
-                                    text: "What Tendril keeps";
-                                }
-
-                                for item in root.stored: Card {
-                                    HorizontalLayout {
-                                        padding: 14px;
-                                        padding-left: 16px;
-                                        spacing: 12px;
-                                        VerticalLayout {
-                                            alignment: center;
-                                            horizontal-stretch: 1;
-                                            spacing: 3px;
-                                            HorizontalLayout {
-                                                spacing: 8px;
-                                                Text {
-                                                    text: item.title;
-                                                    color: Look.fluent ? Look.ink : Theme.ink;
-                                                    font-size: 13px;
-                                                    font-weight: 500;
-                                                }
-
-                                                Text {
-                                                    text: item.size;
-                                                    color: Look.fluent ? Look.ink-3 : Theme.ink-3;
-                                                    font-size: 12px;
-                                                    vertical-alignment: center;
-                                                }
-                                            }
-
-                                            Text {
-                                                text: item.about;
-                                                color: Look.fluent ? Look.ink-2 : Theme.ink-2;
-                                                font-size: 12px;
-                                                wrap: word-wrap;
-                                            }
-
-                                            Text {
-                                                text: item.path;
-                                                color: Look.fluent ? Look.ink-3 : Theme.ink-3;
-                                                font-size: 12px;
-                                                overflow: elide;
-                                            }
-                                        }
-
-                                        VerticalLayout {
-                                            alignment: center;
-                                            Button {
-                                                label: "Show";
-                                                clicked => {
-                                                    root.data-show(item.key);
-                                                }
-                                            }
-                                        }
-
-                                        if item.action != "": VerticalLayout {
-                                            alignment: center;
-                                            Button {
-                                                label: item.action;
-                                                clicked => {
-                                                    root.data-delete(item.key);
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                HorizontalLayout {
-                                    alignment: start;
-                                    Button {
-                                        label: "Delete Everything but Settings";
-                                        clicked => {
-                                            root.data-delete("all");
-                                        }
-                                    }
-                                }
-
-                                GroupTitle {
-                                    text: "What goes online";
-                                }
-
-                                Card {
-                                    VerticalLayout {
-                                        padding: 16px;
-                                        spacing: 8px;
-                                        Text {
-                                            text: "Updates: every six hours while Tendril runs, GitHub is asked for the newest release, and a new version is downloaded from there. Turn Updates off in General and nothing is asked.";
-                                            color: Look.fluent ? Look.ink : Theme.ink;
-                                            font-size: 13px;
-                                            wrap: word-wrap;
-                                        }
-
-                                        Text {
-                                            text: "Website icons: each quicklink's own site is asked once for its icon. No other site hears about it. Turn Website icons off in General and none are fetched.";
-                                            color: Look.fluent ? Look.ink : Theme.ink;
-                                            font-size: 13px;
-                                            wrap: word-wrap;
-                                        }
-
-                                        Text {
-                                            text: "Searches and links open in your browser, which is where they go from there. What you type in Tendril, your files and your clipboard never leave this computer.";
-                                            color: Look.fluent ? Look.ink-2 : Theme.ink-2;
-                                            font-size: 12px;
-                                            wrap: word-wrap;
-                                        }
-                                    }
-                                }
-                            }
-
-                            if root.tab == 9: VerticalLayout {
-                                spacing: 14px;
-                                HorizontalLayout {
-                                    spacing: 16px;
-                                    alignment: start;
-                                    // The mark, drawn from its SVG so it's sharp at any scale.
-                                    Image {
-                                        width: 72px;
-                                        height: 72px;
-                                        source: @image-url("../assets/tendril.svg");
-                                    }
-
-                                    VerticalLayout {
-                                        alignment: center;
-                                        spacing: 4px;
-                                        Text {
-                                            text: "Tendril";
-                                            color: Theme.ink;
-                                            font-size: 18px;
-                                            font-weight: 600;
-                                        }
-
-                                        Text {
-                                            text: "Version " + root.version;
-                                            color: Theme.ink-3;
-                                            font-size: 12px;
-                                        }
-                                    }
-                                }
-
-                                Text {
-                                    text: "A keyboard launcher. No web views, no tracking. Made by Loam, alongside Blight. GPL-3.0.";
-                                    color: Theme.ink-2;
-                                    font-size: 13px;
-                                    wrap: word-wrap;
-                                }
-
-                                HorizontalLayout {
-                                    alignment: start;
-                                    spacing: 8px;
-                                    Button {
-                                        label: "Check for Updates";
-                                        clicked => {
-                                            root.check-updates();
-                                        }
-                                    }
-
-                                    Button {
-                                        label: "Open Settings File";
-                                        clicked => {
-                                            root.open-file();
-                                        }
-                                    }
-                                }
-
-                                if root.update-note != "": Text {
-                                    text: root.update-note;
-                                    color: Theme.ink-3;
-                                    font-size: 12px;
-                                    wrap: word-wrap;
+                                if root.tab == 0: GeneralPage { }
+                                if root.tab == 1: AppearancePage { }
+                                if root.tab == 2: SearchPage { }
+                                if root.tab == 3: SnippetsPage { }
+                                if root.tab == 4: FilesPage { }
+                                if root.tab == 5: PrivacyPage { }
+                                if root.tab == 6: AboutPage { }
+                                if root.tab == 99: FoundPage {
+                                    search: root.search;
                                 }
                             }
                         }
                     }
-                }
-            }
-        }
-
-        // The title bar, where the system draws none: drag anywhere along the top.
-        if root.frameless: Rectangle {
-            y: 0;
-            height: root.bar;
-            // Windows 11's title bar: the app's icon and name on the left.
-            if Look.fluent: Image {
-                x: 16px;
-                y: (32px - self.height) / 2 + 4px;
-                width: 16px;
-                height: 16px;
-                source: @image-url("../assets/tendril-small.svg");
-            }
-            if Look.fluent: Text {
-                x: 44px;
-                y: 4px;
-                height: 32px;
-                vertical-alignment: center;
-                text: "Tendril Settings";
-                color: Look.ink;
-                font-size: 12px;
-            }
-
-            TouchArea {
-                x: 0;
-                width: parent.width - 92px;
-                pointer-event(e) => {
-                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                        root.drag();
-                    }
-                }
-            }
-
-            CaptionButton {
-                x: parent.width - 92px;
-                close: false;
-                clicked => {
-                    root.minimize();
-                }
-            }
-
-            CaptionButton {
-                x: parent.width - 46px;
-                close: true;
-                clicked => {
-                    root.dismiss();
                 }
             }
         }
@@ -1750,6 +1117,7 @@ export component SettingsWindow inherits Window {
             label: root.confirm-label;
             icon: root.confirm-icon;
             danger: root.confirm-danger;
+            cancel-label: root.confirm-cancel;
             answer(yes) => {
                 root.answer(yes);
             }

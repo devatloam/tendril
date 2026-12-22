@@ -113,12 +113,14 @@ pub struct App {
     found_files: RefCell<Option<crate::files::Found>>,
     /// What file search was last asked for, so it's asked once per thing typed.
     asked_files: RefCell<(String, usize)>,
-    /// The [files] rules the last walk used, and when it started: a change to them, or enough
-    /// time, means walking again.
+    /// The [files] rules the last walk used: a change to them, or an index old enough, means
+    /// walking again.
     indexed_with: RefCell<Option<config::Files>>,
-    indexed_at: Cell<Option<Instant>>,
     /// Say how many were found when the walk ends (Index Files was run).
     tell_indexed: Cell<bool>,
+    /// The walk under way is shown with the loading line: it was asked for, or there's nothing
+    /// to search until it's done. Looking for changes in an index you have goes unseen.
+    walk_shown: Cell<bool>,
     update: RefCell<UpdateState>,
     /// With previews on "ask": the newest preview, offered below any update.
     preview_offer: RefCell<Option<update::Release>>,
@@ -227,8 +229,8 @@ impl App {
             found_files: RefCell::default(),
             asked_files: RefCell::default(),
             indexed_with: RefCell::new(None),
-            indexed_at: Cell::new(None),
             tell_indexed: Cell::new(false),
+            walk_shown: Cell::new(false),
             update: RefCell::new(UpdateState::Quiet),
             preview_offer: RefCell::new(None),
             updating: Cell::new(false),
@@ -493,9 +495,12 @@ impl App {
         if self.scanned_at.get().is_none_or(|t| t.elapsed() > RESCAN_AFTER) {
             self.rescan(false);
         }
-        if self.indexed_with.borrow().as_ref() != Some(&self.config.borrow().files.walk_rules())
-            || self.indexed_at.get().is_none_or(|t| t.elapsed() > REINDEX_AFTER)
-        {
+        let reindex = {
+            let files = &self.config.borrow().files;
+            self.indexed_with.borrow().as_ref() != Some(&files.walk_rules())
+                || (files.index && crate::files::age().is_none_or(|age| age > REINDEX_AFTER))
+        };
+        if reindex {
             self.index_files(false);
         }
         self.close_overlays(&ui);
@@ -856,6 +861,10 @@ impl App {
         if crate::files::walking() {
             // Rules changed meanwhile are picked up on a later open, once this walk is done.
             if tell {
+                // A walk going on unseen: shown from now on, and said when it ends.
+                self.tell_indexed.set(true);
+                self.walk_shown.set(true);
+                self.set_busy(true);
                 self.toast("Already looking through your files", false);
             }
             return;
@@ -872,12 +881,14 @@ impl App {
             }
             return;
         }
-        self.indexed_at.set(Some(Instant::now()));
         self.tell_indexed.set(self.tell_indexed.get() || tell);
-        // Nothing in memory yet (just started): last run's index meanwhile.
-        let cached: Option<fn(crate::files::Index)> =
-            (self.files.borrow().len() == 0).then_some(|index| with_app(|a| a.files_cached(index)));
-        crate::files::start(files, cached, || with_app(|a| a.files_progress()), |index| with_app(|a| a.files_indexed(index)));
+        // Nothing in memory yet (just started): last run's index meanwhile, or instead of walking
+        // if it's recent enough. Index Files always walks.
+        let empty = self.files.borrow().len() == 0;
+        let cached: Option<fn(crate::files::Index)> = empty.then_some(|index| with_app(|a| a.files_cached(index)));
+        let fresh = if tell { Duration::ZERO } else { REINDEX_AFTER };
+        self.walk_shown.set(tell || (empty && !crate::files::cache_path().exists()));
+        crate::files::start(files, fresh, cached, || with_app(|a| a.files_progress()), |index| with_app(|a| a.files_indexed(index)));
         self.set_busy(true);
     }
 
@@ -906,7 +917,6 @@ impl App {
                 crate::files::forget().map_err(|e| e.to_string())?;
                 *self.files.borrow_mut() = Default::default();
                 *self.indexed_with.borrow_mut() = None;
-                self.indexed_at.set(None);
                 "File index deleted. It's made again the next time Tendril opens."
             }
             "apps" => {
@@ -1014,6 +1024,7 @@ impl App {
         let count = index.len();
         *self.files.borrow_mut() = std::sync::Arc::new(index);
         *self.asked_files.borrow_mut() = Default::default();
+        self.walk_shown.set(false);
         self.set_busy(false);
         // The rules changed while it walked (in Settings, say): walk again with the new ones.
         if self.indexed_with.borrow().as_ref() != Some(&self.config.borrow().files.walk_rules()) {
@@ -1039,7 +1050,7 @@ impl App {
                 format!("Indexing files… {}", crate::files::thousands(crate::files::found_so_far()))
             };
             ui.set_busy_label(label.into());
-            ui.set_busy(self.scanning.get() || self.updating.get() || crate::files::walking());
+            ui.set_busy(self.scanning.get() || self.updating.get() || (self.walk_shown.get() && crate::files::walking()));
         }
     }
 
@@ -1904,12 +1915,22 @@ impl App {
         (0..rows.row_count()).filter(|&i| rows.row_data(i).is_some_and(|r| r.kind == 4)).collect()
     }
 
-    /// When changing `key` by `delta` would switch Tendril to drawing with the GPU (Modern style,
-    /// or blur where only the GPU can see through): what to ask, and the icon to ask it with.
-    pub fn gpu_question(&self, key: &'static str, delta: i32) -> Option<(String, &'static str)> {
+    /// When changing `key` by `delta` needs asking first: switching Tendril to drawing with the GPU
+    /// (Modern style, or blur where only the GPU can see through), or finding hidden files. The
+    /// question's title, what it says, and the icon to ask it with.
+    pub fn question(&self, key: &'static str, delta: i32) -> Option<(&'static str, String, &'static str)> {
         let before = self.config.borrow().appearance.clone();
         let mut after = before.clone();
         let next = appearance::settings(&self.config.borrow()).into_iter().find(|s| s.key == key).map(|s| s.next(delta).clone());
+        if key == "hidden" && matches!(next, Some(config::Value::Bool(true))) {
+            return Some((
+                "Find hidden files?",
+                "Hidden folders, like .git, .cache and the ones apps keep their data in, often hold more files than \
+                 everything else together. Indexing can take much longer and Tendril keeps more memory in use."
+                    .into(),
+                "file",
+            ));
+        }
         match (key, next) {
             ("style", Some(config::Value::Text(v))) => after.style = v.to_string(),
             ("blur", Some(config::Value::Bool(v))) => after.blur = v,
@@ -1920,6 +1941,7 @@ impl App {
         }
         let what = if key == "style" { "The Modern style" } else { "Blur, on this system," };
         Some((
+            "Draw with the GPU?",
             format!(
                 "{what} needs Tendril to draw with your graphics card. That keeps more memory and power in use \
                  for as long as Tendril runs. If your computer feels slower afterwards, turn this back off. \
@@ -1929,11 +1951,11 @@ impl App {
         ))
     }
 
-    /// Changes a setting, asking first when the change would switch to the GPU.
+    /// Changes a setting, asking first when the change would switch to the GPU or find hidden files.
     fn change_setting(&self, key: &'static str, delta: i32) {
         let Some(ui) = self.ui.upgrade() else { return };
-        if let Some((message, icon)) = self.gpu_question(key, delta) {
-            ui.set_confirm_title("Draw with the GPU?".into());
+        if let Some((title, message, icon)) = self.question(key, delta) {
+            ui.set_confirm_title(title.into());
             ui.set_confirm_message(message.into());
             ui.set_confirm_label("Turn On".into());
             ui.set_confirm_danger(false);

@@ -598,6 +598,8 @@ export component ConfirmDialog inherits Rectangle {
     in property <image> icon;
     // Red for things that can't be undone (shutting down); otherwise the plain white button.
     in property <bool> danger: true;
+    // The other button, which Esc presses too.
+    in property <string> cancel-label: "Cancel";
     callback answer(bool);
     background: #00000059;
     TouchArea {
@@ -666,7 +668,7 @@ export component ConfirmDialog inherits Rectangle {
                         alignment: center;
                         spacing: 8px;
                         Text {
-                            text: "Cancel";
+                            text: root.cancel-label;
                             color: Theme.ink;
                             font-size: 13px;
                             font-weight: 500;

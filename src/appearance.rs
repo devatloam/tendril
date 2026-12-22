@@ -144,6 +144,18 @@ pub fn settings(config: &Config) -> Vec<Setting> {
     add("quick_keys", "Quick keys", "Ctrl 1 to 9 open the first nine", "number", 7, Some("appearance"), on_off(a.quick_keys));
     add("headings", "Headings", "Above each group in the list", "heading", 7, Some("appearance"), on_off(a.headings));
     add("hide_on_blur", "Close on click away", "When you click another window", "pointer", 7, None, on_off(config.hide_on_blur));
+    // Only Windows says which window you're in; elsewhere the pointer decides.
+    if cfg!(windows) {
+        add(
+            "open_on",
+            "Opens on",
+            "The screen with the window you're in, or the pointer's",
+            "window",
+            7,
+            None,
+            texts(&[("window", "Active window"), ("pointer", "Pointer")], &config.open_on),
+        );
+    }
     add(
         "updates",
         "Updates",

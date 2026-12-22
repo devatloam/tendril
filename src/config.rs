@@ -12,6 +12,9 @@ pub struct Config {
     pub dark_theme: String,
     pub light_theme: String,
     pub hide_on_blur: bool,
+    /// Which screen Tendril opens on: "window", the one with the window you're working in, or
+    /// "pointer", the mouse pointer's. Windows only; elsewhere it's always the pointer's.
+    pub open_on: String,
     /// Set once the first-run walkthrough is done or skipped.
     pub onboarded: bool,
     /// "auto" installs new versions, "notify" offers them, "off" never asks GitHub.
@@ -216,6 +219,7 @@ impl Default for Config {
             dark_theme: "ember".into(),
             light_theme: "paper".into(),
             hide_on_blur: true,
+            open_on: "window".into(),
             onboarded: false,
             updates: "auto".into(),
             previews: "ask".into(),
@@ -249,6 +253,10 @@ light_theme = "paper"
 
 # Close when you click somewhere else.
 hide_on_blur = true
+
+# The screen Tendril opens on (Windows): "window", the one with the window you're working in, or
+# "pointer", the one the mouse pointer is on. Elsewhere it's the pointer's.
+open_on = "window"
 
 # Set once you've been through the first-run walkthrough ("Set Up Tendril" runs it again).
 onboarded = false
@@ -307,8 +315,9 @@ quick_keys = false
 headings = true
 
 [files]
-# Find files and folders by name as you type. The folders below are looked through when Tendril
-# starts and again when you open it after a while; only names and paths are kept, in memory.
+# Find files and folders by name as you type. The folders below are looked through again, quietly,
+# when you open Tendril and the list is over 20 minutes old. Only names and paths are kept, in
+# memory and in the cache folder, so starting Tendril again doesn't mean looking through them all.
 index = true
 # Where to look. Empty means your usual folders: Desktop, Documents, Downloads, Pictures, Music
 # and Videos. Or list your own: folders = ["~/Documents", "~/Projects", "D:/Work"].
@@ -462,7 +471,9 @@ pub enum Value<'a> {
 impl Value<'_> {
     fn literal(&self) -> String {
         match self {
-            Value::Text(t) => format!("\"{}\"", t.replace('\\', "\\\\").replace('"', "\\\"")),
+            Value::Text(t) => {
+                format!("\"{}\"", t.replace('\\', "\\\\").replace('"', "\\\"").replace('\r', "").replace('\n', "\\n").replace('\t', "\\t"))
+            }
             Value::List(items) => format!("[{}]", items.iter().map(|i| Value::Text(i).literal()).collect::<Vec<_>>().join(", ")),
             Value::Bool(b) => b.to_string(),
             Value::Number(n) => format!("{:.2}", n).trim_end_matches('0').trim_end_matches('.').to_string(),

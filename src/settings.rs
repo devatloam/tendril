@@ -1,10 +1,12 @@
-//! The Settings window (ui/settings.slint): every setting, with search engines and quicklinks
-//! editable too. Made when it's opened and dropped when it's closed. Changes are saved to
-//! config.toml straight away and applied to the launcher through App, the same way the
-//! launcher's Appearance view applies them.
+//! The Settings window (ui/settings.slint): every setting, with search engines, quicklinks,
+//! snippets and file search's folders editable too. Made when it's opened and dropped when it's
+//! closed. Settings are saved to config.toml the moment they change, and lists when an entry is
+//! saved, then applied to the launcher through App, the same way its Appearance view applies them.
 
 use crate::app::with_app;
-use crate::{Choice, ChoiceGroup, Entry, Look, SettingsWindow, Stored, Theme, appearance, config, hotkey, palettes, system, update};
+use crate::{
+    Choice, ChoiceGroup, Entry, Look, Prefs, SettingsWindow, Stored, Swatch, Theme, appearance, config, hotkey, palettes, system, update,
+};
 use slint::winit_030::WinitWindowAccessor;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
@@ -15,35 +17,38 @@ pub static REOPEN_AFTER_RESTART: AtomicBool = AtomicBool::new(false);
 
 type Groups = &'static [(&'static str, &'static [&'static str])];
 
-const GENERAL: Groups = &[
-    ("Starting", &["login", "hide_on_blur"]),
-    ("Clipboard and web", &["clipboard_history", "site_icons"]),
-    ("Updates", &["updates", "previews"]),
-];
+const GENERAL: Groups = &[("Starting", &["login", "hide_on_blur", "open_on"]), ("Updates", &["updates", "previews"])];
+/// Drawn as pictures on the Appearance page; a row only among search results.
+const THEME: Groups = &[("Theme", &["theme"])];
 const LOOK: Groups = &[
-    ("Colours", &["theme"]),
     ("Style", &["style", "selection", "icons"]),
     ("See-through", &["blur", "blur_style", "opacity"]),
     ("Touches", &["glow", "gradient_divider"]),
 ];
-const LAYOUT: Groups = &[("Size", &["size", "details"]), ("Before you type", &["favourites", "quick_keys", "headings"])];
-const FILES: Groups = &[("Search", &["index", "hidden", "gitignore"]), ("Before you type", &["recent"])];
+const LAYOUT: Groups = &[("Layout", &["size", "details"]), ("Before you type", &["favourites", "quick_keys", "headings"])];
+const FILES: Groups = &[("Searching", &["index", "hidden", "gitignore", "recent"])];
+const KEPT: Groups = &[("Kept and fetched", &["clipboard_history", "site_icons"])];
+/// Each page's settings, for the search box.
+const PAGES: &[(&str, &[Groups])] =
+    &[("General", &[GENERAL]), ("Appearance", &[THEME, LOOK, LAYOUT]), ("Files", &[FILES]), ("Privacy", &[KEPT])];
 
 thread_local! {
     static WINDOW: RefCell<Option<SettingsWindow>> = const { RefCell::new(None) };
-    /// The lists as they're being edited; written to config.toml on every change.
+    /// The lists as they are; an entry is written to config.toml when it's saved.
     static ENGINES: RefCell<Vec<config::Engine>> = const { RefCell::new(Vec::new()) };
     static LINKS: RefCell<Vec<config::Quicklink>> = const { RefCell::new(Vec::new()) };
     static SNIPPETS: RefCell<Vec<config::Snippet>> = const { RefCell::new(Vec::new()) };
     static ALIASES: RefCell<Vec<config::Alias>> = const { RefCell::new(Vec::new()) };
-    /// File search's folders and patterns, as they're being edited.
+    /// File search's folders and patterns.
     static FILE_LISTS: RefCell<FileLists> = const { RefCell::new(FileLists { folders: Vec::new(), include: Vec::new(), exclude: Vec::new(), exclude_regex: Vec::new() }) };
     /// A change waiting for "Turn On" in the GPU question.
     static PENDING: Cell<Option<(&'static str, i32)>> = const { Cell::new(None) };
-    /// The tab that was showing before the search box took over, to go back to when it's cleared.
+    /// The page that was showing before the search box took over, to go back to when it's cleared.
     static BEFORE_SEARCH: Cell<i32> = const { Cell::new(0) };
     /// Something kept, waiting for "Delete" in the confirm dialog.
     static PENDING_DELETE: Cell<Option<&'static str>> = const { Cell::new(None) };
+    /// A big folder just added, waiting for "Keep It" or "Choose Another".
+    static PENDING_FOLDER: Cell<Option<String>> = const { Cell::new(None) };
 }
 
 struct FileLists {
@@ -65,6 +70,9 @@ impl FileLists {
     }
 }
 
+/// The size it opens at, in points; the same as preferred-width and -height in settings.slint.
+const OPENS_AT: (f64, f64) = (1100.0, 780.0);
+
 /// Where the window was and how big, when it was last closed: "x y width height", in pixels.
 fn place_path() -> std::path::PathBuf {
     dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("tendril").join("settings-window")
@@ -83,7 +91,7 @@ fn save_place(w: &SettingsWindow) {
     }
 }
 
-/// Opens the window at a tab (0 General … 8 About), or brings it forward if it's open.
+/// Opens the window at a page (0 General … 6 About), or brings it forward if it's open.
 pub fn open(tab: i32) {
     let mut fresh = false;
     let made = WINDOW.with_borrow_mut(|slot| {
@@ -113,10 +121,6 @@ pub fn open(tab: i32) {
     with_window(|w| {
         w.set_tab(tab);
         fill(w);
-        // The size it was left at; the place is set once the system has made the window.
-        if let Some((_, _, width, height)) = place {
-            w.window().set_size(slint::PhysicalSize::new(width, height));
-        }
         if let Err(e) = w.show() {
             eprintln!("tendril: couldn't show settings: {e}");
         }
@@ -125,12 +129,24 @@ pub fn open(tab: i32) {
             if let Some(w) = weak.upgrade()
                 && let Ok(winit) = w.window().winit_window().await
             {
-                use slint::winit_030::winit::dpi::PhysicalPosition;
-                // Where it was left, if that's still on a screen (one may have been unplugged).
+                use slint::winit_030::winit::dpi::{PhysicalPosition, PhysicalSize};
+                // The size it was left at, unless that's smaller than it opens at.
+                let scale = winit.scale_factor();
+                let size = match place {
+                    Some((_, _, width, height)) if width as f64 >= OPENS_AT.0 * scale && height as f64 >= OPENS_AT.1 * scale => {
+                        let _ = winit.request_inner_size(PhysicalSize::new(width, height));
+                        PhysicalSize::new(width, height)
+                    }
+                    _ => winit.outer_size(),
+                };
+                // Where it was left, if all of it is still on a screen (one may have been unplugged).
                 let on_screen = |x: i32, y: i32| {
                     winit.available_monitors().any(|m| {
-                        let (at, size) = (m.position(), m.size());
-                        x + 40 >= at.x && x + 40 < at.x + size.width as i32 && y >= at.y && y + 20 < at.y + size.height as i32
+                        let (at, screen) = (m.position(), m.size());
+                        x >= at.x
+                            && y >= at.y
+                            && x + size.width as i32 <= at.x + screen.width as i32
+                            && y + size.height as i32 <= at.y + screen.height as i32
                     })
                 };
                 if let Some((x, y, _, _)) = place
@@ -140,7 +156,7 @@ pub fn open(tab: i32) {
                 } else if fresh && let Some(monitor) = winit.current_monitor().or_else(|| winit.primary_monitor()) {
                     // In the middle of the screen, where the system might put it anywhere. One
                     // already open stays where it is.
-                    let (at, screen, size) = (monitor.position(), monitor.size(), winit.outer_size());
+                    let (at, screen) = (monitor.position(), monitor.size());
                     let x = at.x + (screen.width as i32 - size.width as i32) / 2;
                     let y = at.y + (screen.height as i32 - size.height as i32) / 2;
                     winit.set_outer_position(PhysicalPosition::new(x, y));
@@ -156,15 +172,15 @@ pub fn open(tab: i32) {
     });
 }
 
-/// Shows the setting rows as they are now, if the window is open (file search's status changed).
-/// The lists being edited are left alone.
+/// Shows the settings as they are now, if the window is open (file search's status changed).
+/// The lists are left alone.
 pub fn refresh() {
     with_window(|w| choices(w, &config::load()));
 }
 
 /// Only file search's status line: a few times a second while indexing.
 pub fn show_files_status() {
-    with_window(|w| w.set_files_status(crate::files::status().into()));
+    with_window(|w| w.global::<Prefs>().set_files_status(crate::files::status().into()));
 }
 
 fn with_window(f: impl FnOnce(&SettingsWindow)) {
@@ -192,19 +208,20 @@ fn close() {
 fn fill(w: &SettingsWindow) {
     let config = config::load();
     choices(w, &config);
+    let prefs = w.global::<Prefs>();
 
     let keys: Vec<SharedString> = hotkey::keycaps(&config.hotkey).into_iter().map(Into::into).collect();
-    w.set_shortcut_keys(ModelRc::new(VecModel::from(keys)));
+    prefs.set_shortcut_keys(ModelRc::new(VecModel::from(keys)));
     let mut status = (String::new(), true);
     with_app(|a| status = a.shortcut_status());
-    w.set_shortcut_note(status.0.into());
-    w.set_shortcut_ok(status.1);
+    prefs.set_shortcut_note(status.0.into());
+    prefs.set_shortcut_ok(status.1);
 
     ENGINES.with_borrow_mut(|e| *e = config.search.clone());
     LINKS.with_borrow_mut(|l| *l = config.quicklink.clone());
-    // Shown on one line: a new line written in the file shows as \n.
+    // Older versions kept a new line as \n; the box shows it as one.
     SNIPPETS.with_borrow_mut(|s| {
-        *s = config.snippet.iter().map(|s| config::Snippet { text: s.text.replace('\n', "\\n"), ..s.clone() }).collect()
+        *s = config.snippet.iter().map(|s| config::Snippet { text: s.text.replace("\\n", "\n"), ..s.clone() }).collect()
     });
     ALIASES.with_borrow_mut(|a| *a = config.alias.clone());
     let f = &config.files;
@@ -218,27 +235,30 @@ fn fill(w: &SettingsWindow) {
     });
     show_lists(w);
     show_stored(w);
-    w.set_version(update::VERSION.into());
+    prefs.set_version(update::VERSION.into());
     theme(w);
 }
 
-/// Privacy & Data: what's kept, where, and how big.
+/// Privacy: what's kept, where, and how big.
 fn show_stored(w: &SettingsWindow) {
-    let stored: Vec<Stored> = crate::data::kept()
-        .into_iter()
-        .map(|k| Stored {
-            key: k.key.into(),
-            title: k.title.into(),
-            about: k.about.into(),
-            path: k.path.to_string_lossy().as_ref().into(),
-            size: crate::data::human(crate::data::size(&k.path)).into(),
-            action: k.action.unwrap_or_default().into(),
-        })
-        .collect();
-    w.set_stored(ModelRc::new(VecModel::from(stored)));
     let ranking = crate::usage::path();
-    w.set_ranking_path(ranking.to_string_lossy().as_ref().into());
-    w.set_ranking_size(crate::data::human(crate::data::size(&ranking)).into());
+    let mut stored = vec![Stored {
+        key: "ranking".into(),
+        title: "Ranking".into(),
+        about: "What you open and pick, to order results".into(),
+        path: ranking.to_string_lossy().as_ref().into(),
+        size: crate::data::human(crate::data::size(&ranking)).into(),
+        action: "Reset".into(),
+    }];
+    stored.extend(crate::data::kept().into_iter().map(|k| Stored {
+        key: k.key.into(),
+        title: k.title.into(),
+        about: k.about.into(),
+        path: k.path.to_string_lossy().as_ref().into(),
+        size: crate::data::human(crate::data::size(&k.path)).into(),
+        action: k.action.unwrap_or_default().into(),
+    }));
+    w.global::<Prefs>().set_stored(ModelRc::new(VecModel::from(stored)));
 }
 
 /// Where a kept thing is, for Show.
@@ -279,30 +299,100 @@ fn ask_delete(key: &str) {
         ),
         _ => return,
     };
+    confirm(title, message, label, "Cancel", true, "eraser");
+    PENDING_DELETE.set(Some(key));
+}
+
+/// Shows the confirm dialog; `answer` gets what was pressed.
+fn confirm(title: &str, message: &str, label: &str, cancel: &str, danger: bool, icon: &str) {
     with_window(|w| {
         w.set_confirm_title(title.into());
         w.set_confirm_message(message.into());
         w.set_confirm_label(label.into());
-        w.set_confirm_danger(true);
+        w.set_confirm_cancel(cancel.into());
+        w.set_confirm_danger(danger);
         let mut icons = crate::icons::Icons::default();
-        w.set_confirm_icon(icons.builtin_solid("eraser"));
+        w.set_confirm_icon(icons.builtin_solid(icon));
         w.set_confirm_open(true);
     });
-    PENDING_DELETE.set(Some(key));
 }
 
-/// The setting rows on the General, Look and Layout tabs.
+/// Looks at how big a folder just added to file search is, off the UI thread, and if it's big
+/// asks whether to keep it or choose one inside it.
+fn check_folder(shown: String) {
+    let files = config::load().files;
+    let path = crate::paths::expand(&shown);
+    with_window(|w| w.global::<Prefs>().set_files_status(format!("Looking at how big {shown} is…").into()));
+    let _ = std::thread::Builder::new().name("folder-size".into()).spawn(move || {
+        let big = crate::files::big(&path, &files);
+        let _ = slint::invoke_from_event_loop(move || {
+            show_files_status();
+            let Some(found) = big else { return };
+            // Found so far, in thousands: the count stops early, so it's "more than".
+            let many = crate::files::thousands(found.min(crate::files::BIG) / 1000 * 1000);
+            confirm(
+                "That's a big folder",
+                &format!(
+                    "{shown} has more than {many} files and folders, so indexing it takes a while and keeps more memory \
+                     in use. Choosing the folders inside it you need keeps Tendril quick."
+                ),
+                "Keep It",
+                "Choose Another",
+                false,
+                "folder",
+            );
+            PENDING_FOLDER.set(Some(shown));
+        });
+    });
+}
+
+/// The system's folder picker, opening in `start`; the folder chosen goes in file search's list,
+/// in place of `replacing` if that's given.
+fn pick_folder(start: Option<std::path::PathBuf>, replacing: Option<String>) {
+    let owner = handle();
+    let _ = std::thread::Builder::new().name("folder-picker".into()).spawn(move || {
+        let Some(path) = system::pick_folder(owner, start.as_deref()) else { return };
+        let _ = slint::invoke_from_event_loop(move || {
+            let shown = crate::paths::shorten_home(&path);
+            let (added, changed) = FILE_LISTS.with_borrow_mut(|l| {
+                let folders = &mut l.folders;
+                folders.retain(|f| !f.trim().is_empty());
+                let new = !folders.iter().any(|f| crate::paths::expand(f) == path);
+                match replacing.and_then(|r| folders.iter().position(|f| *f == r)) {
+                    Some(i) if new => folders[i] = shown.clone(),
+                    Some(i) => _ = folders.remove(i),
+                    None if new => folders.push(shown.clone()),
+                    None => return (false, false),
+                }
+                (new, true)
+            });
+            if changed {
+                save_file_list("folders");
+            }
+            with_window(show_lists);
+            if added {
+                check_folder(shown);
+            }
+        });
+    });
+}
+
+/// The settings on each page, and the themes.
 fn choices(w: &SettingsWindow, config: &config::Config) {
     let all = appearance::settings(config);
     let groups = |groups: Groups| -> ModelRc<ChoiceGroup> {
         let made: Vec<ChoiceGroup> = groups.iter().filter_map(|(title, keys)| group(&all, title, keys)).collect();
         ModelRc::new(VecModel::from(made))
     };
-    w.set_general(groups(GENERAL));
-    w.set_look(groups(LOOK));
-    w.set_layout(groups(LAYOUT));
-    w.set_files(groups(FILES));
-    w.set_files_status(crate::files::status().into());
+    let prefs = w.global::<Prefs>();
+    prefs.set_general(groups(GENERAL));
+    prefs.set_look(groups(LOOK));
+    prefs.set_layout(groups(LAYOUT));
+    prefs.set_files(groups(FILES));
+    prefs.set_kept(groups(KEPT));
+    prefs.set_themes(ModelRc::new(VecModel::from(swatches(config))));
+    prefs.set_theme(all.iter().find(|s| s.key == "theme").map_or(0, |s| s.current as i32));
+    prefs.set_files_status(crate::files::status().into());
     if w.get_tab() == SEARCH_TAB {
         found(w, &all);
     }
@@ -311,8 +401,9 @@ fn choices(w: &SettingsWindow, config: &config::Config) {
 /// The page that shows what the search box found.
 const SEARCH_TAB: i32 = 99;
 
-/// One group of setting rows, of those of `keys` there are; None if none are.
+/// One group of settings, of those of `keys` there are; None if none are.
 fn group(all: &[appearance::Setting], title: &str, keys: &[&str]) -> Option<ChoiceGroup> {
+    let mut icons = crate::icons::Icons::default();
     let choices: Vec<Choice> = keys
         .iter()
         .filter_map(|k| all.iter().find(|s| s.key == *k))
@@ -323,6 +414,7 @@ fn group(all: &[appearance::Setting], title: &str, keys: &[&str]) -> Option<Choi
                 key: s.key.into(),
                 title: s.title.into(),
                 about: s.about.as_str().into(),
+                icon: icons.builtin(s.icon),
                 labels: ModelRc::new(VecModel::from(labels)),
                 current: s.current as i32,
                 toggle,
@@ -332,8 +424,22 @@ fn group(all: &[appearance::Setting], title: &str, keys: &[&str]) -> Option<Choi
     (!choices.is_empty()).then(|| ChoiceGroup { title: title.into(), choices: ModelRc::new(VecModel::from(choices)) })
 }
 
+/// The themes as the Theme setting lists them (System first), each in its own colours.
+fn swatches(config: &config::Config) -> Vec<Swatch> {
+    let colours = |p: &palettes::Palette| (p.bg, p.panel, p.ink, p.blue);
+    let light = palettes::find(&config.light_theme).unwrap_or(&palettes::PALETTES[0]);
+    let dark = palettes::find(&config.dark_theme).unwrap_or(&palettes::PALETTES[0]);
+    let ((bg, panel, ink, accent), (bg_2, panel_2, ink_2, _)) = (colours(light), colours(dark));
+    let mut swatches = vec![Swatch { name: "System".into(), bg, panel, ink, accent, split: true, bg_2, panel_2, ink_2 }];
+    swatches.extend(palettes::PALETTES.iter().map(|p| {
+        let (bg, panel, ink, accent) = colours(p);
+        Swatch { name: p.name.into(), bg, panel, ink, accent, split: false, bg_2: bg, panel_2: panel, ink_2: ink }
+    }));
+    swatches
+}
+
 /// The settings matching the search box, every word somewhere in a setting's name, description
-/// or choices, grouped under the tab each is on.
+/// or choices, grouped under the page each is on.
 fn found(w: &SettingsWindow, all: &[appearance::Setting]) {
     let words: Vec<String> = w.get_search().to_lowercase().split_whitespace().map(str::to_string).collect();
     let matches = |key: &str| {
@@ -343,49 +449,123 @@ fn found(w: &SettingsWindow, all: &[appearance::Setting]) {
             words.iter().all(|w| text.contains(w.as_str()))
         })
     };
-    let tabs: [(&str, Groups); 4] = [("General", GENERAL), ("Appearance", LOOK), ("Layout", LAYOUT), ("Files", FILES)];
-    let made: Vec<ChoiceGroup> = tabs
+    let made: Vec<ChoiceGroup> = PAGES
         .iter()
-        .filter_map(|(tab, groups)| {
-            let keys: Vec<&str> = groups.iter().flat_map(|(_, keys)| keys.iter().copied()).filter(|k| matches(k)).collect();
-            group(all, tab, &keys)
+        .filter_map(|(page, groups)| {
+            let keys: Vec<&str> =
+                groups.iter().flat_map(|g| g.iter()).flat_map(|(_, keys)| keys.iter().copied()).filter(|k| matches(k)).collect();
+            group(all, page, &keys)
         })
         .collect();
-    w.set_found(ModelRc::new(VecModel::from(made)));
+    w.global::<Prefs>().set_found(ModelRc::new(VecModel::from(made)));
 }
 
 fn show_lists(w: &SettingsWindow) {
-    let engines: Vec<Entry> = ENGINES.with_borrow(|e| {
-        e.iter().map(|e| Entry { name: e.name.as_str().into(), keyword: SharedString::new(), url: e.url.as_str().into() }).collect()
-    });
-    let links: Vec<Entry> = LINKS.with_borrow(|l| {
-        l.iter().map(|l| Entry { name: l.name.as_str().into(), keyword: l.keyword.as_str().into(), url: l.url.as_str().into() }).collect()
-    });
-    w.set_engines(ModelRc::new(VecModel::from(engines)));
-    w.set_links(ModelRc::new(VecModel::from(links)));
-    let snippets: Vec<Entry> = SNIPPETS.with_borrow(|s| {
-        s.iter().map(|s| Entry { name: s.name.as_str().into(), keyword: s.keyword.as_str().into(), url: s.text.as_str().into() }).collect()
-    });
-    w.set_snippets(ModelRc::new(VecModel::from(snippets)));
-    let aliases: Vec<Entry> = ALIASES.with_borrow(|a| {
-        a.iter()
-            .map(|a| Entry {
-                name: if a.name.is_empty() { a.id.as_str().into() } else { a.name.as_str().into() },
-                keyword: a.word.as_str().into(),
-                url: a.id.as_str().into(),
-            })
-            .collect()
-    });
-    w.set_aliases(ModelRc::new(VecModel::from(aliases)));
-    let model = |list: &[String]| -> ModelRc<SharedString> {
+    let prefs = w.global::<Prefs>();
+    let model = |entries: Vec<Entry>| ModelRc::new(VecModel::from(entries));
+    let entry = |name: &str, keyword: &str, url: &str| Entry { name: name.into(), keyword: keyword.into(), url: url.into() };
+    prefs.set_engines(model(ENGINES.with_borrow(|e| e.iter().map(|e| entry(&e.name, "", &e.url)).collect())));
+    prefs.set_links(model(LINKS.with_borrow(|l| l.iter().map(|l| entry(&l.name, &l.keyword, &l.url)).collect())));
+    prefs.set_snippets(model(SNIPPETS.with_borrow(|s| s.iter().map(|s| entry(&s.name, &s.keyword, &s.text)).collect())));
+    prefs.set_aliases(model(ALIASES.with_borrow(|a| {
+        a.iter().map(|a| entry(&a.word, "", &format!("Opens {}", if a.name.is_empty() { &a.id } else { &a.name }))).collect()
+    })));
+    let strings = |list: &[String]| -> ModelRc<SharedString> {
         ModelRc::new(VecModel::from(list.iter().map(|s| s.as_str().into()).collect::<Vec<SharedString>>()))
     };
     FILE_LISTS.with_borrow(|l| {
-        w.set_folders(model(&l.folders));
-        w.set_include(model(&l.include));
-        w.set_exclude(model(&l.exclude));
-        w.set_exclude_regex(model(&l.exclude_regex));
+        prefs.set_folders(strings(&l.folders));
+        prefs.set_include(strings(&l.include));
+        prefs.set_exclude(strings(&l.exclude));
+        prefs.set_exclude_regex(strings(&l.exclude_regex));
     });
+}
+
+/// One entry saved from its editor: checked, put in its list, and the list written to
+/// config.toml. Says what's wrong instead when it can't be saved.
+fn save_entry(list: &str, i: usize, name: &str, keyword: &str, value: &str) -> Result<(), &'static str> {
+    let (name, keyword) = (name.trim(), keyword.trim());
+    if keyword.contains(char::is_whitespace) {
+        return Err("A keyword is one word.");
+    }
+    match list {
+        "search" => {
+            let url = value.trim();
+            if name.is_empty() {
+                return Err("Give it a name.");
+            }
+            if !url.contains("{query}") {
+                return Err("Put {query} in the address, where the search words go.");
+            }
+            ENGINES.with_borrow_mut(|e| e.get_mut(i).map(|e| *e = config::Engine { name: name.into(), url: url.into() }));
+            save_engines();
+        }
+        "quicklink" => {
+            let url = value.trim();
+            if name.is_empty() || url.is_empty() {
+                return Err("It needs a name and an address.");
+            }
+            LINKS.with_borrow_mut(|l| {
+                l.get_mut(i).map(|l| *l = config::Quicklink { name: name.into(), keyword: keyword.to_lowercase(), url: url.into() })
+            });
+            save_links();
+        }
+        "snippet" => {
+            if name.is_empty() || value.trim().is_empty() {
+                return Err("It needs a name and some text.");
+            }
+            SNIPPETS.with_borrow_mut(|s| {
+                s.get_mut(i).map(|s| *s = config::Snippet { name: name.into(), keyword: keyword.to_lowercase(), text: value.into() })
+            });
+            save_snippets();
+        }
+        "alias" => {
+            if name.is_empty() {
+                return Err("Type a word.");
+            }
+            if name.contains(char::is_whitespace) {
+                return Err("An alias is one word.");
+            }
+            ALIASES.with_borrow_mut(|a| a.get_mut(i).map(|a| a.word = name.to_lowercase()));
+            save_aliases();
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Takes an entry out of its list, and saves the list.
+fn remove_entry(list: &str, i: usize) {
+    let take = |len: usize| i < len;
+    match list {
+        "search" => {
+            ENGINES.with_borrow_mut(|e| take(e.len()).then(|| e.remove(i)));
+            save_engines();
+        }
+        "quicklink" => {
+            LINKS.with_borrow_mut(|l| take(l.len()).then(|| l.remove(i)));
+            save_links();
+        }
+        "snippet" => {
+            SNIPPETS.with_borrow_mut(|s| take(s.len()).then(|| s.remove(i)));
+            save_snippets();
+        }
+        "alias" => {
+            ALIASES.with_borrow_mut(|a| take(a.len()).then(|| a.remove(i)));
+            save_aliases();
+        }
+        _ => {}
+    }
+}
+
+/// Whether an entry was never filled in: one made by Add and then cancelled.
+fn blank(list: &str, i: usize) -> bool {
+    match list {
+        "search" => ENGINES.with_borrow(|e| e.get(i).is_some_and(|e| e.name.is_empty() && e.url.is_empty())),
+        "quicklink" => LINKS.with_borrow(|l| l.get(i).is_some_and(|l| l.name.is_empty() && l.url.is_empty())),
+        "snippet" => SNIPPETS.with_borrow(|s| s.get(i).is_some_and(|s| s.name.is_empty() && s.text.is_empty())),
+        _ => false,
+    }
 }
 
 /// Saves one of file search's lists, leaving out entries not filled in yet. The launcher looks
@@ -395,7 +575,7 @@ fn save_file_list(name: &'static str) {
         .with_borrow_mut(|l| l.get(name).map(|v| v.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>()));
     let Some(list) = list else { return };
     if let Err(e) = config::set(Some("files"), name, config::Value::List(&list)) {
-        with_window(|w| w.set_files_status(format!("Couldn't save: {e}").into()));
+        with_window(|w| w.global::<Prefs>().set_files_status(format!("Couldn't save: {e}").into()));
     }
     with_app(|a| a.settings_changed());
 }
@@ -407,11 +587,11 @@ fn list_name(name: &str) -> Option<&'static str> {
 /// The same colours as the launcher.
 fn theme(w: &SettingsWindow) {
     let mut palette = &palettes::PALETTES[0];
-    let mut flags = (false, false, false);
+    let mut flags = (false, false);
     with_app(|a| {
         palette = a.palette();
         let c = a.config.borrow();
-        flags = (c.appearance.selection == "blue", c.appearance.icons == "bold", false);
+        flags = (c.appearance.selection == "blue", c.appearance.icons == "bold");
     });
     let t = w.global::<Theme>();
     palettes::apply(&t, palette);
@@ -429,7 +609,8 @@ fn theme(w: &SettingsWindow) {
 }
 
 fn wire(w: &SettingsWindow) {
-    w.on_chosen(|key, index| choose(&key, index));
+    let prefs = w.global::<Prefs>();
+    prefs.on_chosen(|key, index| choose(&key, index));
     w.on_searched(|text| {
         with_window(|w| {
             if text.trim().is_empty() {
@@ -452,6 +633,11 @@ fn wire(w: &SettingsWindow) {
             let _ = w.window().with_winit_window(|winit| winit.drag_window());
         })
     });
+    w.on_maximize(|| {
+        with_window(|w| {
+            let _ = w.window().with_winit_window(|winit| winit.set_maximized(!winit.is_maximized()));
+        })
+    });
     w.on_minimize(|| {
         with_window(|w| {
             let _ = w.window().with_winit_window(|winit| winit.set_minimized(true));
@@ -461,130 +647,84 @@ fn wire(w: &SettingsWindow) {
         close();
         slint::CloseRequestResponse::KeepWindowShown
     });
-    w.on_start_recording(|| {
+    prefs.on_start_recording(|| {
         with_app(|a| a.pause_shortcut(true));
-        with_window(|w| w.set_recording(true));
+        with_window(|w| w.global::<Prefs>().set_recording(true));
     });
-    w.on_stop_recording(|| {
+    prefs.on_stop_recording(|| {
         with_app(|a| a.pause_shortcut(false));
-        with_window(|w| w.set_recording(false));
+        with_window(|w| w.global::<Prefs>().set_recording(false));
     });
     w.on_record(|text, control, alt, shift, meta| {
         let Some(combo) = hotkey::shortcut(&text, control, alt, shift, meta) else { return false };
         let mut taken = Err(String::new());
         with_app(|a| taken = a.take_shortcut(&combo));
-        with_window(|w| match taken {
-            Ok(()) => {
-                with_app(|a| a.pause_shortcut(false));
-                w.set_recording(false);
-                fill(w);
-                w.set_shortcut_note("Saved".into());
-            }
-            Err(e) => {
-                w.set_shortcut_note(format!("Not those: {e}. Try others.").into());
-                w.set_shortcut_ok(false);
+        with_window(|w| {
+            let prefs = w.global::<Prefs>();
+            match taken {
+                Ok(()) => {
+                    with_app(|a| a.pause_shortcut(false));
+                    prefs.set_recording(false);
+                    fill(w);
+                    prefs.set_shortcut_note("Saved".into());
+                }
+                Err(e) => {
+                    prefs.set_shortcut_note(format!("Not those: {e}. Try others.").into());
+                    prefs.set_shortcut_ok(false);
+                }
             }
         });
         true
     });
-    w.on_engine_edited(|i, field, text| {
-        ENGINES.with_borrow_mut(|engines| {
-            if let Some(e) = engines.get_mut(i as usize) {
-                if field == "name" { e.name = text.to_string() } else { e.url = text.to_string() }
-            }
-        });
-        save_engines();
+    prefs.on_entry_saved(|list, i, name, keyword, value| {
+        let saved = save_entry(&list, i as usize, &name, &keyword, &value);
+        with_window(show_lists);
+        saved.err().unwrap_or_default().into()
     });
-    w.on_engine_add(|| {
-        ENGINES.with_borrow_mut(|e| e.push(config::Engine { name: String::new(), url: String::new() }));
+    prefs.on_entry_added(|list| {
+        match list.as_str() {
+            "search" => ENGINES.with_borrow_mut(|e| e.push(config::Engine { name: String::new(), url: String::new() })),
+            "quicklink" => {
+                LINKS.with_borrow_mut(|l| l.push(config::Quicklink { name: String::new(), keyword: String::new(), url: String::new() }))
+            }
+            "snippet" => {
+                SNIPPETS.with_borrow_mut(|s| s.push(config::Snippet { name: String::new(), keyword: String::new(), text: String::new() }))
+            }
+            _ => return,
+        }
         with_window(show_lists);
     });
-    w.on_engine_remove(|i| {
-        ENGINES.with_borrow_mut(|e| {
-            if (i as usize) < e.len() {
-                e.remove(i as usize);
-            }
-        });
-        save_engines();
+    prefs.on_entry_removed(|list, i| {
+        remove_entry(&list, i as usize);
         with_window(show_lists);
     });
-    w.on_link_edited(|i, field, text| {
-        LINKS.with_borrow_mut(|links| {
-            if let Some(l) = links.get_mut(i as usize) {
-                match field.as_str() {
-                    "name" => l.name = text.to_string(),
-                    "keyword" => l.keyword = text.to_string(),
-                    _ => l.url = text.to_string(),
-                }
-            }
-        });
-        save_links();
+    // Added, then cancelled before it was ever saved: it goes again.
+    prefs.on_entry_cancelled(|list, i| {
+        if blank(&list, i as usize) {
+            remove_entry(&list, i as usize);
+            with_window(show_lists);
+        }
     });
-    w.on_link_add(|| {
-        LINKS.with_borrow_mut(|l| l.push(config::Quicklink { name: String::new(), keyword: String::new(), url: String::new() }));
-        with_window(show_lists);
-    });
-    w.on_link_remove(|i| {
-        LINKS.with_borrow_mut(|l| {
-            if (i as usize) < l.len() {
-                l.remove(i as usize);
-            }
-        });
-        save_links();
-        with_window(show_lists);
-    });
-    w.on_snippet_edited(|i, field, text| {
-        SNIPPETS.with_borrow_mut(|snippets| {
-            if let Some(s) = snippets.get_mut(i as usize) {
-                match field.as_str() {
-                    "name" => s.name = text.to_string(),
-                    "keyword" => s.keyword = text.to_string(),
-                    _ => s.text = text.to_string(),
-                }
-            }
-        });
-        save_snippets();
-    });
-    w.on_snippet_add(|| {
-        SNIPPETS.with_borrow_mut(|s| s.push(config::Snippet { name: String::new(), keyword: String::new(), text: String::new() }));
-        with_window(show_lists);
-    });
-    w.on_snippet_remove(|i| {
-        SNIPPETS.with_borrow_mut(|s| {
-            if (i as usize) < s.len() {
-                s.remove(i as usize);
-            }
-        });
-        save_snippets();
-        with_window(show_lists);
-    });
-    w.on_alias_edited(|i, word| {
-        ALIASES.with_borrow_mut(|a| {
-            if let Some(a) = a.get_mut(i as usize) {
-                a.word = word.trim().to_lowercase();
-            }
-        });
-        save_aliases();
-    });
-    w.on_alias_remove(|i| {
-        ALIASES.with_borrow_mut(|a| {
-            if (i as usize) < a.len() {
-                a.remove(i as usize);
-            }
-        });
-        save_aliases();
-        with_window(show_lists);
-    });
-    w.on_list_edited(|name, i, text| {
+    prefs.on_list_committed(|name, i, text| {
         let Some(name) = list_name(&name) else { return };
-        FILE_LISTS.with_borrow_mut(|l| {
-            if let Some(entry) = l.get(name).and_then(|v| v.get_mut(i as usize)) {
-                *entry = text.to_string();
+        let changed = FILE_LISTS.with_borrow_mut(|l| {
+            let entry = l.get(name).and_then(|v| v.get_mut(i as usize));
+            match entry {
+                Some(entry) if *entry != text.as_str() => {
+                    *entry = text.to_string();
+                    true
+                }
+                _ => false,
             }
         });
-        save_file_list(name);
+        if changed {
+            save_file_list(name);
+            if name == "folders" && !text.trim().is_empty() {
+                check_folder(text.trim().to_string());
+            }
+        }
     });
-    w.on_list_add(|name| {
+    prefs.on_list_add(|name| {
         let Some(name) = list_name(&name) else { return };
         FILE_LISTS.with_borrow_mut(|l| {
             if let Some(v) = l.get(name) {
@@ -593,7 +733,7 @@ fn wire(w: &SettingsWindow) {
         });
         with_window(show_lists);
     });
-    w.on_list_remove(|name, i| {
+    prefs.on_list_remove(|name, i| {
         let Some(name) = list_name(&name) else { return };
         FILE_LISTS.with_borrow_mut(|l| {
             if let Some(v) = l.get(name)
@@ -605,36 +745,15 @@ fn wire(w: &SettingsWindow) {
         save_file_list(name);
         with_window(show_lists);
     });
-    w.on_pick_folder(|| {
-        let owner = handle();
-        let _ = std::thread::Builder::new().name("folder-picker".into()).spawn(move || {
-            let Some(path) = system::pick_folder(owner) else { return };
-            let _ = slint::invoke_from_event_loop(move || {
-                let shown = crate::paths::shorten_home(&path);
-                let added = FILE_LISTS.with_borrow_mut(|l| {
-                    let folders = &mut l.folders;
-                    folders.retain(|f| !f.trim().is_empty());
-                    let new = !folders.iter().any(|f| crate::paths::expand(f) == path);
-                    if new {
-                        folders.push(shown);
-                    }
-                    new
-                });
-                if added {
-                    save_file_list("folders");
-                }
-                with_window(show_lists);
-            });
-        });
-    });
-    w.on_index_now(|| {
+    prefs.on_pick_folder(|| pick_folder(None, None));
+    prefs.on_index_now(|| {
         with_app(|a| a.index_files(true));
         show_files_status();
     });
-    w.on_check_updates(check_updates);
-    w.on_open_file(|| {
+    prefs.on_check_updates(check_updates);
+    prefs.on_open_file(|| {
         if let Err(e) = system::open(&config::path().to_string_lossy()) {
-            with_window(|w| w.set_update_note(format!("Couldn't open it: {e}").into()));
+            with_window(|w| w.global::<Prefs>().set_update_note(format!("Couldn't open it: {e}").into()));
         }
     });
     w.on_answer(|yes| {
@@ -644,19 +763,26 @@ fn wire(w: &SettingsWindow) {
         {
             apply(key, delta);
         }
+        // "Choose Another": the picker again, inside the big folder.
+        if let Some(shown) = PENDING_FOLDER.take()
+            && !yes
+        {
+            pick_folder(Some(crate::paths::expand(&shown)), Some(shown));
+        }
         if let Some(key) = PENDING_DELETE.take()
             && yes
         {
             let mut result = Err(String::from("Tendril isn't running"));
             with_app(|a| result = a.delete_data(key));
             with_window(|w| {
-                w.set_data_note(result.unwrap_or_else(|e| format!("Couldn't delete it: {e}")).into());
+                let prefs = w.global::<Prefs>();
+                prefs.set_data_note(result.unwrap_or_else(|e| format!("Couldn't delete it: {e}")).into());
                 show_stored(w);
-                w.set_files_status(crate::files::status().into());
+                prefs.set_files_status(crate::files::status().into());
             });
         }
     });
-    w.on_data_show(|key| {
+    prefs.on_data_show(|key| {
         let Some(path) = stored_path(&key) else { return };
         // A file is shown selected in its folder; a folder (or a file not made yet) is opened.
         let shown = if path.is_file() {
@@ -667,10 +793,10 @@ fn wire(w: &SettingsWindow) {
             system::open(&folder.to_string_lossy())
         };
         if let Err(e) = shown {
-            with_window(|w| w.set_data_note(format!("Couldn't show it: {e}").into()));
+            with_window(|w| w.global::<Prefs>().set_data_note(format!("Couldn't show it: {e}").into()));
         }
     });
-    w.on_data_delete(|key| ask_delete(&key));
+    prefs.on_data_delete(|key| ask_delete(&key));
     w.on_resize(|dir| {
         use slint::winit_030::winit::window::ResizeDirection as R;
         let direction = match dir.as_str() {
@@ -689,7 +815,8 @@ fn wire(w: &SettingsWindow) {
     });
 }
 
-/// A setting set to its `index`th choice, asking first when that means drawing with the GPU.
+/// A setting set to its `index`th choice, asking first when that means drawing with the GPU or
+/// finding hidden files.
 fn choose(key: &str, index: i32) {
     let config = config::load();
     let Some(setting) = appearance::settings(&config).into_iter().find(|s| s.key == key) else { return };
@@ -699,17 +826,9 @@ fn choose(key: &str, index: i32) {
     }
     let key = setting.key;
     let mut question = None;
-    with_app(|a| question = a.gpu_question(key, delta));
-    if let Some((message, icon)) = question {
-        with_window(|w| {
-            w.set_confirm_title("Draw with the GPU?".into());
-            w.set_confirm_message(message.into());
-            w.set_confirm_label("Turn On".into());
-            w.set_confirm_danger(false);
-            let mut icons = crate::icons::Icons::default();
-            w.set_confirm_icon(icons.builtin_solid(icon));
-            w.set_confirm_open(true);
-        });
+    with_app(|a| question = a.question(key, delta));
+    if let Some((title, message, icon)) = question {
+        confirm(title, &message, "Turn On", "Cancel", false, icon);
         PENDING.set(Some((key, delta)));
         return;
     }
@@ -723,10 +842,19 @@ fn apply(key: &'static str, delta: i32) {
     if !crate::app::RESTART.load(Ordering::SeqCst) {
         REOPEN_AFTER_RESTART.store(false, Ordering::SeqCst);
     }
-    with_window(fill);
+    // Settings and colours as they are now; the lists, which aren't settings, stay as they are.
+    with_window(|w| {
+        choices(w, &config::load());
+        theme(w);
+    });
 }
 
-/// Saves the engines that have both a name and an address; half-typed ones wait until they do.
+/// Tells the window a list couldn't be written.
+fn save_failed(e: std::io::Error) {
+    with_window(|w| w.global::<Prefs>().set_update_note(format!("Couldn't save: {e}").into()));
+}
+
+/// Saves the engines that have both a name and an address.
 fn save_engines() {
     let engines = ENGINES.with_borrow(|e| e.clone());
     let entries: Vec<Vec<(&str, config::Value)>> = engines
@@ -735,7 +863,7 @@ fn save_engines() {
         .map(|e| vec![("name", config::Value::Text(e.name.trim())), ("url", config::Value::Text(e.url.trim()))])
         .collect();
     if let Err(e) = config::set_list("search", &entries) {
-        with_window(|w| w.set_update_note(format!("Couldn't save: {e}").into()));
+        save_failed(e);
     }
     with_app(|a| a.settings_changed());
 }
@@ -755,7 +883,7 @@ fn save_links() {
         })
         .collect();
     if let Err(e) = config::set_list("quicklink", &entries) {
-        with_window(|w| w.set_update_note(format!("Couldn't save: {e}").into()));
+        save_failed(e);
     }
     with_app(|a| a.settings_changed());
 }
@@ -782,7 +910,7 @@ fn handle() -> isize {
     0
 }
 
-/// Saves the aliases that have a word, one word each; one being retyped waits until it has one.
+/// Saves the aliases that have a word, one word each.
 fn save_aliases() {
     let aliases = ALIASES.with_borrow(|a| a.clone());
     let entries: Vec<Vec<(&str, config::Value)>> = aliases
@@ -791,12 +919,12 @@ fn save_aliases() {
         .map(|a| vec![("word", config::Value::Text(&a.word)), ("id", config::Value::Text(&a.id)), ("name", config::Value::Text(&a.name))])
         .collect();
     if let Err(e) = config::set_list("alias", &entries) {
-        with_window(|w| w.set_update_note(format!("Couldn't save: {e}").into()));
+        save_failed(e);
     }
     with_app(|a| a.settings_changed());
 }
 
-/// Saves the snippets that have a name and some text; half-typed ones wait until they do.
+/// Saves the snippets that have a name and some text.
 fn save_snippets() {
     let snippets = SNIPPETS.with_borrow(|s| s.clone());
     let entries: Vec<Vec<(&str, config::Value)>> = snippets
@@ -812,7 +940,7 @@ fn save_snippets() {
         })
         .collect();
     if let Err(e) = config::set_list("snippet", &entries) {
-        with_window(|w| w.set_update_note(format!("Couldn't save: {e}").into()));
+        save_failed(e);
     }
     with_app(|a| a.settings_changed());
 }
@@ -820,7 +948,7 @@ fn save_snippets() {
 /// "Check for Updates" in About: asks GitHub and says what came of it here; the launcher then
 /// installs or offers it as its Updates setting says.
 fn check_updates() {
-    with_window(|w| w.set_update_note("Checking…".into()));
+    with_window(|w| w.global::<Prefs>().set_update_note("Checking…".into()));
     let _ = std::thread::Builder::new().name("settings-update".into()).spawn(|| {
         let result = update::check();
         let _ = slint::invoke_from_event_loop(move || {
@@ -833,8 +961,37 @@ fn check_updates() {
                 },
                 Err(e) => format!("Couldn't check: {e}"),
             };
-            with_window(|w| w.set_update_note(note.into()));
+            with_window(|w| w.global::<Prefs>().set_update_note(note.into()));
             with_app(|a| a.update_checked(result, false));
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_setting_is_on_a_page() {
+        let all = appearance::settings(&config::Config::default());
+        let placed: Vec<&str> =
+            [GENERAL, THEME, LOOK, LAYOUT, FILES, KEPT].iter().flat_map(|g| g.iter()).flat_map(|(_, k)| k.iter().copied()).collect();
+        for s in &all {
+            assert!(placed.contains(&s.key), "{} isn't on any page", s.key);
+        }
+        let searched: Vec<&str> =
+            PAGES.iter().flat_map(|(_, groups)| groups.iter()).flat_map(|g| g.iter()).flat_map(|(_, k)| k.iter().copied()).collect();
+        assert_eq!(placed.len(), searched.len(), "the search box looks at every page");
+    }
+
+    #[test]
+    fn entries_are_checked_before_saving() {
+        assert_eq!(
+            save_entry("search", 0, "Kagi", "", "https://kagi.com/search"),
+            Err("Put {query} in the address, where the search words go.")
+        );
+        assert_eq!(save_entry("quicklink", 0, "GitHub", "g h", "https://github.com"), Err("A keyword is one word."));
+        assert_eq!(save_entry("snippet", 0, "Sign-off", "", "  "), Err("It needs a name and some text."));
+        assert_eq!(save_entry("alias", 0, "two words", "", ""), Err("An alias is one word."));
+    }
 }

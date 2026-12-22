@@ -120,23 +120,73 @@ pub fn needs_restart(a: &crate::config::Appearance) -> bool {
     wants_gpu(a) != is_gpu()
 }
 
-/// The scale the window opens at: the screen under the pointer's, where put() places it. Known on
-/// Windows even before the window first exists, so icons can be made for it ahead; elsewhere
-/// only once there's a window, None before.
+/// The scale the window opens at: that of the screen put() places it on. Known on Windows even
+/// before the window first exists, so icons can be made for it ahead; elsewhere only once
+/// there's a window, None before.
 pub fn scale_to_come(ui: &Launcher) -> Option<f32> {
     #[cfg(windows)]
-    unsafe {
-        use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
-        use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    {
         let _ = ui;
-        let (x, y) = pointer()?;
-        let screen = MonitorFromPoint(windows::Win32::Foundation::POINT { x, y }, MONITOR_DEFAULTTONEAREST);
-        let mut dpi = [0u32; 2];
-        GetDpiForMonitor(screen, MDT_EFFECTIVE_DPI, &mut dpi[0], &mut dpi[1]).ok()?;
-        (dpi[0] > 0).then(|| dpi[0] as f32 / 96.0)
+        screen_to_come().map(|s| s.scale as f32)
     }
     #[cfg(not(windows))]
     ui.window().with_winit_window(|w| monitor_under_pointer(w).or_else(|| w.current_monitor()).map(|m| m.scale_factor() as f32)).flatten()
+}
+
+/// The part of a screen a window can use (without the taskbar, on Windows), in physical pixels,
+/// and the screen's scale.
+struct Screen {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    scale: f64,
+}
+
+/// Whether config.toml says to open on the screen of the window you're in, rather than the
+/// pointer's.
+#[cfg(windows)]
+fn by_window() -> bool {
+    let mut by_window = true;
+    with_app(|app| by_window = app.config.borrow().open_on != "pointer");
+    by_window
+}
+
+/// The screen to open on: the one with the window you're in (unless config.toml says the
+/// pointer's), so it opens where you're typing even when the mouse was left on another screen.
+/// The pointer's when there's no window to go by, like the desktop.
+#[cfg(windows)]
+fn screen_to_come() -> Option<Screen> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow};
+    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow};
+    unsafe {
+        let front = GetForegroundWindow();
+        let mut class = [0u16; 32];
+        let length = GetClassNameW(front, &mut class).max(0) as usize;
+        let class = String::from_utf16_lossy(&class[..length]);
+        // The desktop is one window across every screen, so it can't say which one you're on.
+        let desktop = matches!(class.as_str(), "Progman" | "WorkerW");
+        let monitor = if by_window() && !front.is_invalid() && !desktop {
+            MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST)
+        } else {
+            let (x, y) = pointer()?;
+            MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST)
+        };
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        GetMonitorInfoW(monitor, &mut info).ok().ok()?;
+        let mut dpi = [0u32; 2];
+        GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi[0], &mut dpi[1]).ok()?;
+        let work = info.rcWork;
+        Some(Screen {
+            x: work.left,
+            y: work.top,
+            width: work.right - work.left,
+            height: work.bottom - work.top,
+            scale: f64::from(dpi[0].max(96)) / 96.0,
+        })
+    }
 }
 
 /// A blur this soon after opening is the window manager settling, not you clicking away.
@@ -185,10 +235,20 @@ pub fn watch(ui: &Launcher) {
                     slint::Timer::single_shot(Duration::ZERO, clicked_away);
                 }
             }
-            // Opened on a screen with another scale: icons made for that one.
+            // Opened on a screen with another scale: icons made for that one, and back in its
+            // place once the system has resized it.
             winit::event::WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 let scale = *scale_factor as f32;
-                slint::Timer::single_shot(Duration::ZERO, move || with_app(|app| app.rescale(scale)));
+                slint::Timer::single_shot(Duration::ZERO, move || {
+                    with_app(|app| {
+                        app.rescale(scale);
+                        if let Some(ui) = app.ui.upgrade()
+                            && ui.window().is_visible()
+                        {
+                            ui.window().with_winit_window(recentre);
+                        }
+                    })
+                });
             }
             _ => {}
         }
@@ -260,7 +320,7 @@ pub fn show(ui: &Launcher) {
             app.opening();
             app.shown_at.set(Some(Instant::now()));
         });
-        // Where the window is kept (Windows), it's moved to the pointer's screen before it shows,
+        // Where the window is kept (Windows), it's moved to the screen it opens on before it shows,
         // rather than showing where it was last and jumping there.
         let at = ui.window().with_winit_window(spot).flatten().or(PLACE.get());
         if let Some((x, y)) = at {
@@ -301,6 +361,7 @@ fn place(ui: &Launcher) {
 }
 
 /// The screen the mouse pointer is on: where you're working, as Raycast and Spotlight open.
+#[cfg(not(windows))]
 fn monitor_under_pointer(w: &winit::window::Window) -> Option<winit::monitor::MonitorHandle> {
     let (x, y) = pointer()?;
     w.available_monitors().find(|m| {
@@ -334,15 +395,40 @@ fn pointer() -> Option<(i32, i32)> {
     None
 }
 
-/// Centred across the pointer's screen and a third of the way down it.
-fn spot(w: &winit::window::Window) -> Option<(i32, i32)> {
+/// The screen to open on, elsewhere: the pointer's, as winit sees it.
+#[cfg(not(windows))]
+fn screen_for(w: &winit::window::Window) -> Option<Screen> {
     let monitor = monitor_under_pointer(w).or_else(|| w.primary_monitor()).or_else(|| w.current_monitor())?;
-    let (at, screen, size) = (monitor.position(), monitor.size(), w.outer_size());
+    let (at, size) = (monitor.position(), monitor.size());
+    Some(Screen { x: at.x, y: at.y, width: size.width as i32, height: size.height as i32, scale: monitor.scale_factor() })
+}
+
+/// The window's height at its tallest, as in app.slint. Compact grows as you type; placing it by
+/// its height then put it somewhere else each time, so it's placed by this and its top stays put.
+const TALLEST: f64 = 474.0;
+
+/// Centred across the screen and a third of the way down it.
+fn spot(w: &winit::window::Window) -> Option<(i32, i32)> {
+    #[cfg(windows)]
+    let screen = screen_to_come()?;
+    #[cfg(not(windows))]
+    let screen = screen_for(w)?;
     // Its size once there: a screen with another scale resizes it on arrival, and centring it at
     // the old size meant moving it again after it showed.
-    let grow = monitor.scale_factor() / w.scale_factor();
-    let (width, height) = ((size.width as f64 * grow).round() as i32, (size.height as f64 * grow).round() as i32);
-    Some((at.x + (screen.width as i32 - width) / 2, at.y + (screen.height as i32 - height) / 3))
+    let width = (f64::from(w.outer_size().width) / w.scale_factor() * screen.scale).round() as i32;
+    let height = (TALLEST * screen.scale).round() as i32;
+    Some((screen.x + (screen.width - width) / 2, screen.y + (screen.height - height) / 3))
+}
+
+/// Puts the window back in its place when it has moved: Windows moves it itself on arriving at a
+/// screen with another scale.
+fn recentre(w: &winit::window::Window) {
+    if let Some((x, y)) = spot(w) {
+        if w.outer_position().ok().map(|p| (p.x, p.y)) != Some((x, y)) {
+            w.set_outer_position(PhysicalPosition::new(x, y));
+        }
+        PLACE.set(Some((x, y)));
+    }
 }
 
 /// `blur` is the blur style when the window is see-through.
@@ -355,12 +441,7 @@ fn put(w: &winit::window::Window, blur: Option<&str>, dark: bool) {
         }
     }
     {
-        if let Some((x, y)) = spot(w)
-            && PLACE.get() != Some((x, y))
-        {
-            w.set_outer_position(PhysicalPosition::new(x, y));
-            PLACE.set(Some((x, y)));
-        }
+        recentre(w);
         #[cfg(windows)]
         {
             use windows::Win32::Foundation::HWND;

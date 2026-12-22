@@ -52,29 +52,29 @@ pub fn lines(query: &str, s: &Sources, matcher: &mut Matcher) -> Vec<Line> {
     let mut lines = Vec::new();
     let mut keyword_used = false;
 
+    let answer = calc::evaluate(query);
     // A quicklink's keyword and some text: that link, filled in, first.
     if let Some((word, rest)) = query.split_once(' ')
         && !rest.trim().is_empty()
         && let Some(link) = links.iter().find(|l| l.takes_text() && crate::catalog::keyword_of(l) == word.to_lowercase())
     {
-        let rest = rest.trim();
-        let filled = fill(&link.url, rest);
         keyword_used = true;
         lines.push(Line::Section("Quicklink".into()));
-        lines.push(Line::Item(Item {
-            id: format!("link:{}", link.name),
-            title: format!("{}: {}", link.name, shorten(rest, 50)),
-            subtitle: shorten(&filled, 60),
-            keywords: String::new(),
-            kind: Kind::Link,
-            icon: Icon::Builtin("link"),
-            tint: 7,
-            run: crate::catalog::link_target(&filled),
-            path: None,
-        }));
+        lines.push(Line::Item(filled_link(link, rest.trim())));
+    }
+    // owner/repo, as GitHub names a repository: your GitHub quicklink, filled in, first, as if
+    // you'd typed its keyword.
+    if !keyword_used
+        && answer.is_none()
+        && is_repo(query)
+        && let Some(link) = links.iter().find(|l| l.takes_text() && crate::sites::host(&l.url).is_some_and(|h| h == "github.com"))
+    {
+        keyword_used = true;
+        lines.push(Line::Section("Quicklink".into()));
+        lines.push(Line::Item(filled_link(link, query)));
     }
 
-    if let Some(answer) = calc::evaluate(query) {
+    if let Some(answer) = answer {
         lines.push(Line::Section("Calculator".into()));
         lines.push(Line::Item(Item {
             id: "calc".into(),
@@ -95,12 +95,14 @@ pub fn lines(query: &str, s: &Sources, matcher: &mut Matcher) -> Vec<Line> {
         lines.push(Line::Section("Results".into()));
         lines.extend(matches.into_iter().map(|i| Line::Item(i.clone())));
     }
+
+    let mut file_lines = Vec::new();
     if !files.is_empty() {
-        lines.push(Line::Section("Files".into()));
-        lines.extend(files.iter().cloned().map(Line::Item));
+        file_lines.push(Line::Section("Files".into()));
+        file_lines.extend(files.iter().cloned().map(Line::Item));
         // More matched than fit here: the rest are a row away.
         if files_total > files.len() {
-            lines.push(Line::Item(Item {
+            file_lines.push(Line::Item(Item {
                 id: "all-files".into(),
                 title: format!("Show All {} Files", crate::files::thousands(files_total)),
                 subtitle: format!("matching “{}”", shorten(query, 40)),
@@ -113,22 +115,36 @@ pub fn lines(query: &str, s: &Sources, matcher: &mut Matcher) -> Vec<Line> {
             }));
         }
     }
+    // Files only go above the searches when one has what you typed in its name; letters found
+    // loosely across a name are a guess, and you more likely meant to search the web.
+    let lower = query.to_lowercase();
+    let files_close = files.iter().any(|f| {
+        let name = f.title.to_lowercase();
+        lower.split_whitespace().all(|w| name.contains(w))
+    });
+    if files_close {
+        lines.append(&mut file_lines);
+    }
 
     let mut elsewhere = Vec::new();
     if let Some(url) = as_url(query) {
-        elsewhere.push(Line::Item(fallback("open-url", "Open URL", query, "link", 7, url)));
+        elsewhere.push(fallback("open-url", "Open URL", query, "link", 7, url));
     }
+    let mut searches = Vec::new();
     for engine in engines {
         let url = engine.url.replace("{query}", &encode(query));
         let title = format!("Search {}", engine.name);
-        elsewhere.push(Line::Item(fallback(&engine.name, &title, query, "globe", 7, url)));
+        searches.push(fallback(&engine.name, &title, query, "globe", 7, url));
     }
     for link in links.iter().filter(|l| l.takes_text() && !keyword_used) {
         let target = crate::catalog::link_target(&fill(&link.url, query));
         let mut item = fallback(&link.name, &format!("Open {}", link.name), query, "link", 7, String::new());
         item.run = target;
-        elsewhere.push(Line::Item(item));
+        searches.push(item);
     }
+    // The one you pick most often first; the order in config.toml otherwise.
+    searches.sort_by_key(|i| std::cmp::Reverse(usage.bonus(&i.id, query)));
+    elsewhere.extend(searches);
     // Nothing matched but it can still be searched for: the searches move up to where results
     // were, as Raycast does, rather than sitting under a big "nothing matches" that came and went
     // as you typed.
@@ -136,9 +152,38 @@ pub fn lines(query: &str, s: &Sources, matcher: &mut Matcher) -> Vec<Line> {
         lines.push(Line::Empty(format!("Nothing matches “{}”", shorten(query, 40))));
     } else if !elsewhere.is_empty() {
         lines.push(Line::Section(format!("Use “{}” with…", shorten(query, 40))));
-        lines.extend(elsewhere);
+        lines.extend(elsewhere.into_iter().map(Line::Item));
     }
+    lines.append(&mut file_lines);
     lines
+}
+
+/// A quicklink with the text put in, as a row.
+fn filled_link(link: &Quicklink, text: &str) -> Item {
+    let filled = fill(&link.url, text);
+    Item {
+        id: format!("link:{}", link.name),
+        title: format!("{}: {}", link.name, shorten(text, 50)),
+        subtitle: shorten(&filled, 60),
+        keywords: String::new(),
+        kind: Kind::Link,
+        icon: Icon::Builtin("link"),
+        tint: 7,
+        run: crate::catalog::link_target(&filled),
+        path: None,
+    }
+}
+
+/// `owner/repo`: letters, digits and dashes, a slash, and a name that may have dots and
+/// underscores too. Both halves need a letter, so a sum like 6/3 isn't one.
+fn is_repo(s: &str) -> bool {
+    let Some((owner, repo)) = s.split_once('/') else { return false };
+    let part = |p: &str, extra: &[char]| {
+        !p.is_empty()
+            && p.chars().any(|c| c.is_ascii_alphabetic())
+            && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || extra.contains(&c))
+    };
+    part(owner, &[]) && part(repo, &['.', '_']) && !owner.starts_with('-')
 }
 
 /// A quicklink's address with the text put in: {query} made safe for a URL, {raw} as typed.
@@ -367,6 +412,42 @@ mod tests {
             _ => panic!("the quicklink comes first"),
         }
         assert_eq!(fill("https://x.test/?q={query}", "a b"), "https://x.test/?q=a+b");
+    }
+
+    #[test]
+    fn repos_open_on_github() {
+        let links = vec![crate::config::Quicklink { name: "GitHub".into(), keyword: "gh".into(), url: "https://github.com/{raw}".into() }];
+        let found = find("bluejutzu/tendril", &commands(), &Usage::default(), &[], &links);
+        assert!(matches!(&found[0], Line::Section(h) if h == "Quicklink"));
+        assert!(matches!(&found[1], Line::Item(i) if matches!(&i.run, Run::Url(u) if u == "https://github.com/bluejutzu/tendril")));
+        assert!(!found.iter().any(|l| matches!(l, Line::Item(i) if i.title == "Open GitHub")), "not again below");
+        assert!(is_repo("devatloam/tendril.rs") && is_repo("a-b/c_d"));
+        assert!(!is_repo("6/3") && !is_repo("a/") && !is_repo("a/b/c") && !is_repo("-a/b"));
+        let sum = find("6/3", &commands(), &Usage::default(), &[], &links);
+        assert!(matches!(&sum[0], Line::Section(h) if h == "Calculator"));
+    }
+
+    #[test]
+    fn loose_files_go_below_the_searches() {
+        let usage = Usage::default();
+        let engines = vec![Engine { name: "Google".into(), url: "https://www.google.com/search?q={query}".into() }];
+        let file = |name: &str| crate::paths::item(false, name.into(), std::path::PathBuf::from(name));
+        let heads = |query: &str, files: &[Item]| -> Vec<String> {
+            let mut matcher = Matcher::new(nucleo_matcher::Config::DEFAULT);
+            let sources = Sources {
+                catalog: &[],
+                files,
+                files_total: files.len(),
+                files_pending: false,
+                usage: &usage,
+                aliases: &[],
+                engines: &engines,
+                links: &[],
+            };
+            lines(query, &sources, &mut matcher).into_iter().filter_map(|l| if let Line::Section(h) = l { Some(h) } else { None }).collect()
+        };
+        assert_eq!(heads("wthr", &[file("weather.txt")]), ["Use “wthr” with…", "Files"]);
+        assert_eq!(heads("weath", &[file("weather.txt")]), ["Files", "Use “weath” with…"]);
     }
 
     #[test]

@@ -248,9 +248,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aeb9553e62312c8756a5979254fc6d7da8bbeb5986a1e17037fab932f7037917"
 dependencies = [
  "clipboard-win",
+ "image",
  "log",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
@@ -1253,6 +1256,15 @@ name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
+
+[[package]]
+name = "emojis"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "589871e639330783bc20ad89d32ac1b049e02c273d96c907ca27478c8bc674a2"
+dependencies = [
+ "phf",
+]
 
 [[package]]
 name = "endi"
@@ -5219,6 +5231,7 @@ version = "0.4.0"
 dependencies = [
  "arboard",
  "dirs",
+ "emojis",
  "global-hotkey",
  "icns",
  "ignore",
@@ -5233,6 +5246,7 @@ dependencies = [
  "sha2",
  "slint",
  "slint-build",
+ "swash",
  "toml 0.9.12+spec-1.1.0",
  "ureq",
  "window-vibrancy",

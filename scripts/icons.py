@@ -6,6 +6,7 @@ An icon is a list of parts:
   shape(d)   a closed outline; filled in the solid
   line(d)    a stroke in both; heavier in the solid
   cut(d)     a stroke inside a shape; in the solid it's cut out of the fill
+  fill(d)    a closed shape filled in the outline, cut out of the fill in the solid
   dot(x,y,r) a filled circle, a little bigger in the solid
   hole(x,y,r) a filled circle in the outline, cut out of the fill in the solid
 
@@ -19,10 +20,19 @@ STROKE, HEAVY = 1.75, 2.4
 def shape(d): return ("shape", d)
 def line(d): return ("line", d)
 def cut(d): return ("cut", d)
+def fill(d): return ("fill", d)
 def dot(x, y, r): return ("dot", (x, y, r))
 def hole(x, y, r): return ("hole", (x, y, r))
 def circle(x, y, r): return shape(f"M{x - r} {y}a{r} {r} 0 1 0 {2 * r} 0a{r} {r} 0 1 0 {-2 * r} 0Z")
 def rect(x, y, w, h, r): return shape(f"M{x + r} {y}h{w - 2 * r}a{r} {r} 0 0 1 {r} {r}v{h - 2 * r}a{r} {r} 0 0 1 {-r} {r}h{-(w - 2 * r)}a{r} {r} 0 0 1 {-r} {-r}v{-(h - 2 * r)}a{r} {r} 0 0 1 {r} {-r}Z")
+
+def screen(*parts):
+    """A window with parts of it filled: (left, top, right, bottom), each from 0 to 1."""
+    out = [rect(3, 4.5, 18, 15, 2.5)]
+    for l, t, r, b in parts:
+        x, y, w, h = 5.4 + 13.2 * l, 6.9 + 10.2 * t, 13.2 * (r - l), 10.2 * (b - t)
+        out.append(fill(f"M{x:.2f} {y:.2f}h{w:.2f}v{h:.2f}h{-w:.2f}Z"))
+    return out
 
 STAR = "M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17.1 6.6 19.9l1-6.1-4.4-4.3 6.1-.9Z"
 SPARK = "M12 3c.7 4.7 2.3 6.3 7 7-4.7.7-6.3 2.3-7 7-.7-4.7-2.3-6.3-7-7 4.7-.7 6.3-2.3 7-7Z"
@@ -87,6 +97,20 @@ ICONS = {
     # A bin with a lid: emptying it.
     "trash": [shape("M6 7.5h12l-.9 12.1a1.5 1.5 0 0 1-1.5 1.4H8.4a1.5 1.5 0 0 1-1.5-1.4Z"), line("M4 7.5h16"),
               line("M9.5 7.5V5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v2.5"), cut("M10 11.5v5.5"), cut("M14 11.5v5.5")],
+    "terminal": [rect(3, 4.5, 18, 15, 2.5), cut("m7 9.5 3 2.5-3 2.5"), cut("M12.5 15h4.5")],
+    "smile": [circle(12, 12, 9), cut("M8 14.2a4.8 4.8 0 0 0 8 0"), hole(9, 9.8, 1.1), hole(15, 9.8, 1.1)],
+    "pin": [shape("M9 3.5h6l-.8 6.3 3.3 3.2v2h-11v-2l3.3-3.2Z"), line("M12 15v5.5")],
+    "keyboard": [rect(2.5, 6, 19, 12, 2.5), hole(6.5, 10, .9), hole(10.2, 10, .9), hole(13.8, 10, .9), hole(17.5, 10, .9), cut("M8 14.2h8")],
+    # Where a window goes, for the commands that move them.
+    "left-half": screen((0, 0, .5, 1)), "right-half": screen((.5, 0, 1, 1)),
+    "top-half": screen((0, 0, 1, .5)), "bottom-half": screen((0, .5, 1, 1)),
+    "top-left": screen((0, 0, .5, .5)), "top-right": screen((.5, 0, 1, .5)),
+    "bottom-left": screen((0, .5, .5, 1)), "bottom-right": screen((.5, .5, 1, 1)),
+    "first-third": screen((0, 0, .34, 1)), "middle-third": screen((.33, 0, .67, 1)), "last-third": screen((.66, 0, 1, 1)),
+    "first-two-thirds": screen((0, 0, .67, 1)), "last-two-thirds": screen((.33, 0, 1, 1)),
+    "maximize": screen((0, 0, 1, 1)), "almost-maximize": screen((.12, .12, .88, .88)), "center": screen((.25, .25, .75, .75)),
+    "next-screen": [rect(3, 4.5, 18, 15, 2.5), cut("M8 12h8"), cut("m13 9 3 3-3 3")],
+    "previous-screen": [rect(3, 4.5, 18, 15, 2.5), cut("M16 12H8"), cut("m11 9-3 3 3 3")],
 }
 
 def svg(body):
@@ -99,7 +123,9 @@ def circ(x, y, r, fill="#000"):
 def outline(parts):
     out = []
     for kind, d in parts:
-        if kind in ("shape", "line", "cut"):
+        if kind == "fill":
+            out.append(f'<path d="{d}" fill="#000" stroke="none"/>')
+        elif kind in ("shape", "line", "cut"):
             out.append(f'<path d="{d}" stroke-width="{STROKE}"/>')
         else:
             out.append(circ(*d))
@@ -108,6 +134,7 @@ def outline(parts):
 def solid(parts):
     shapes = [d for k, d in parts if k == "shape"]
     cuts = [d for k, d in parts if k == "cut"]
+    fills = [d for k, d in parts if k == "fill"]
     holes = [d for k, d in parts if k == "hole"]
     loose_dots = [d for k, d in parts if k == "dot"]
     body = []
@@ -116,6 +143,7 @@ def solid(parts):
         # solid is the same size as the outline.
         mask = ['<rect width="24" height="24" fill="#fff"/>']
         mask += [f'<path d="{d}" stroke="#000" stroke-width="{STROKE}"/>' for d in cuts]
+        mask += [f'<path d="{d}" fill="#000" stroke="none"/>' for d in fills]
         mask += [circ(x, y, r * 1.15) for x, y, r in holes]
         body.append('<defs><mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">' + "".join(mask) + "</mask></defs>")
         body.append('<g mask="url(#m)">' + "".join(f'<path d="{d}" fill="#000" stroke-width="{STROKE}"/>' for d in shapes) + "</g>")
@@ -128,6 +156,6 @@ if __name__ == "__main__":
     for old in OUT.glob("*.svg"):
         old.unlink()
     for name, parts in ICONS.items():
-        (OUT / f"{name}.svg").write_text(outline(parts))
-        (OUT / f"{name}-solid.svg").write_text(solid(parts))
+        (OUT / f"{name}.svg").write_text(outline(parts), newline="\n")
+        (OUT / f"{name}-solid.svg").write_text(solid(parts), newline="\n")
     print(f"{len(ICONS)} icons, outline and solid, in {OUT}")

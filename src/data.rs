@@ -30,6 +30,13 @@ pub fn kept() -> Vec<Kept> {
             action: Some("Clear"),
         },
         Kept {
+            key: "pictures",
+            title: "Copied pictures",
+            about: "The pictures in Clipboard History. Clearing the history deletes them too.",
+            path: crate::clipboard::pictures(),
+            action: None,
+        },
+        Kept {
             key: "files",
             title: "File index",
             about: "Names and paths of the files file search found, so it works as soon as Tendril starts. Never what's in them.",
@@ -56,11 +63,20 @@ pub fn kept() -> Vec<Kept> {
             key: "log",
             title: "Log",
             about: "What happened while Tendril ran, for when something goes wrong. Started fresh each time.",
-            path: dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("tendril").join("tendril.log"),
+            path: dir(dirs::data_local_dir()).join("tendril.log"),
             action: None,
         });
     }
     list
+}
+
+/// Tendril's own folder in `base`. With TENDRIL_HOME set everything's kept there instead, to try a
+/// build beside the Tendril you use without the two sharing settings or handing over to each other.
+pub fn dir(base: Option<PathBuf>) -> PathBuf {
+    match std::env::var_os("TENDRIL_HOME") {
+        Some(home) => PathBuf::from(home),
+        None => base.unwrap_or_else(std::env::temp_dir).join("tendril"),
+    }
 }
 
 /// Bytes in a file, or in everything in a folder.

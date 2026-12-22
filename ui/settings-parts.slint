@@ -804,6 +804,8 @@ export component EntryList inherits VerticalLayout {
     in property <string> value-placeholder;
     in property <string> hint;
     in property <bool> multiline;
+    // Only to look at and remove, not to change (shortcuts, which are pressed, not typed).
+    in property <bool> fixed;
     // Empty: no Add button (aliases are made from the launcher).
     in property <string> add-label;
     in property <string> empty;
@@ -824,11 +826,11 @@ export component EntryList inherits VerticalLayout {
         }
     }
     for entry[i] in root.entries: Card {
-        background: root.editing != i && row.has-hover ? Look.control-hover : Look.card;
+        background: root.editing != i && !root.fixed && row.has-hover ? Look.control-hover : Look.card;
         // Behind the fields, so the editor gets its own clicks.
         row := TouchArea {
-            enabled: root.editing != i;
-            mouse-cursor: root.editing != i ? MouseCursor.pointer : MouseCursor.default;
+            enabled: root.editing != i && !root.fixed;
+            mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
             clicked => {
                 if root.editing >= 0 {
                     root.cancelled(root.editing);
@@ -878,7 +880,16 @@ export component EntryList inherits VerticalLayout {
                     }
                 }
 
-                Path {
+                if root.fixed: VerticalLayout {
+                    alignment: center;
+                    Button {
+                        label: "Remove";
+                        clicked => {
+                            root.removed(i);
+                        }
+                    }
+                }
+                if !root.fixed: Path {
                     width: 6px;
                     height: 10px;
                     y: (parent.height - self.height) / 2;

@@ -35,6 +35,22 @@ pub struct Config {
     pub snippet: Vec<Snippet>,
     /// Your own words for things, [[alias]] in the file.
     pub alias: Vec<Alias>,
+    /// Keys that run one thing from anywhere, [[shortcut]] in the file.
+    pub shortcut: Vec<Shortcut>,
+    /// The emoji picker's: "none", "light", "medium-light", "medium", "medium-dark" or "dark".
+    pub skin_tone: String,
+}
+
+/// Keys of yours that run something without opening Tendril first.
+#[derive(Deserialize, Clone)]
+pub struct Shortcut {
+    /// "Ctrl+Alt+ArrowLeft", as `hotkey` writes it.
+    pub keys: String,
+    /// What it runs, by its id in the list.
+    pub id: String,
+    /// What that's called, for reading the file.
+    #[serde(default)]
+    pub name: String,
 }
 
 /// A word of yours that always puts one thing first: "ps" for Photoshop.
@@ -234,6 +250,8 @@ impl Default for Config {
             quicklink: vec![Quicklink { name: "GitHub repository".into(), keyword: "gh".into(), url: "https://github.com/{raw}".into() }],
             snippet: Vec::new(),
             alias: Vec::new(),
+            shortcut: Vec::new(),
+            skin_tone: "none".into(),
         }
     }
 }
@@ -271,14 +289,18 @@ updates = "auto"
 # they come (and the next release once it's newer), "never" sticks to releases.
 previews = "ask"
 
-# Keep text you copy (up to 200 copies) for Clipboard History. It's kept on this computer only, in
-# clipboard.json next to usage.toml. Copies a password manager marks as secret are skipped where the
+# Keep text and pictures you copy (up to 200 copies, 50 of them pictures, and any you pin) for
+# Clipboard History. They're kept on this computer only, in clipboard.json and the clips folder next
+# to usage.toml. Copies a password manager marks as secret are skipped where the
 # system shows the mark (Windows, and KDE on X11). Turning this off deletes what's kept.
 clipboard_history = true
 
 # Show your quicklinks with their sites' own icons. Each site's icon is fetched once, from that site
 # only, and kept in the cache folder.
 site_icons = true
+
+# The emoji picker's skin tone: "none", "light", "medium-light", "medium", "medium-dark" or "dark".
+skin_tone = "none"
 
 [appearance]
 # See through the window, with what's behind it blurred. On Linux under X11 this costs nothing
@@ -367,6 +389,9 @@ url = "https://github.com/{raw}"
 
 # Aliases: your own word for an app, command, snippet or quicklink, which then always comes
 # first. Set them in Tendril: select something, Ctrl K, Set Alias. Settings → Aliases lists them.
+
+# Shortcuts: keys that run an app, command, snippet, script or quicklink from anywhere, without
+# opening Tendril first. Set them in Tendril: select something, Ctrl K, Set Shortcut.
 "#;
 
 /// The commented file, with this system's own default blur style.
@@ -407,7 +432,7 @@ pub fn stamp() -> Option<Stamp> {
 }
 
 pub fn path() -> PathBuf {
-    dirs::config_dir().unwrap_or_else(std::env::temp_dir).join("tendril").join("config.toml")
+    crate::data::dir(dirs::config_dir()).join("config.toml")
 }
 
 /// Reads config.toml, writing the commented default the first time. A file that doesn't parse
@@ -444,7 +469,7 @@ fn undo_click_away_bug(config: &mut Config) {
     if Appearance::default().blur {
         return;
     }
-    let marker = dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("tendril").join("click-away-fixed");
+    let marker = crate::data::dir(dirs::data_dir()).join("click-away-fixed");
     if marker.exists() {
         return;
     }
@@ -487,6 +512,15 @@ pub fn set(section: Option<&str>, key: &str, value: Value) -> std::io::Result<()
     let path = path();
     let text = std::fs::read_to_string(&path).unwrap_or_else(|_| template());
     std::fs::write(&path, with(&text, section, key, &value.literal()))
+}
+
+/// Writes your shortcuts, in place of the ones in the file.
+pub fn save_shortcuts(shortcuts: &[Shortcut]) -> std::io::Result<()> {
+    let entries: Vec<Vec<(&str, Value)>> = shortcuts
+        .iter()
+        .map(|s| vec![("keys", Value::Text(&s.keys)), ("id", Value::Text(&s.id)), ("name", Value::Text(&s.name))])
+        .collect();
+    set_list("shortcut", &entries)
 }
 
 /// Replaces every `[[name]]` block in config.toml with these entries, each a list of
@@ -598,6 +632,7 @@ mod tests {
         assert_eq!(config.theme, default.theme);
         assert!(config.appearance == default.appearance);
         assert_eq!(config.files, default.files);
+        assert_eq!(config.skin_tone, default.skin_tone);
     }
 
     #[test]

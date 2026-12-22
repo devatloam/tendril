@@ -10,6 +10,9 @@ mod unix {
     use std::time::Duration;
 
     fn path() -> PathBuf {
+        if std::env::var_os("TENDRIL_HOME").is_some() {
+            return crate::data::dir(None).join("tendril.sock");
+        }
         let dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
         let user = std::env::var("USER").unwrap_or_default();
         dir.join(format!("tendril-{user}.sock"))
@@ -58,7 +61,7 @@ mod windows {
     use std::time::Duration;
 
     fn path() -> PathBuf {
-        dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("tendril").join("instance.port")
+        crate::data::dir(dirs::data_local_dir()).join("instance.port")
     }
 
     pub fn send(word: &str) -> std::io::Result<()> {

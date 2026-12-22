@@ -41,12 +41,12 @@ pub fn expand(text: &str, clipboard: Option<&str>) -> String {
 }
 
 /// The local date and time.
-struct Now {
-    year: i32,
-    month: u32,
-    day: u32,
-    hour: u32,
-    minute: u32,
+pub struct Now {
+    pub year: i32,
+    pub month: u32,
+    pub day: u32,
+    pub hour: u32,
+    pub minute: u32,
 }
 
 impl Now {
@@ -60,13 +60,13 @@ impl Now {
 }
 
 #[cfg(windows)]
-fn now() -> Now {
+pub fn now() -> Now {
     let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
     Now { year: t.wYear as i32, month: t.wMonth as u32, day: t.wDay as u32, hour: t.wHour as u32, minute: t.wMinute as u32 }
 }
 
 #[cfg(unix)]
-fn now() -> Now {
+pub fn now() -> Now {
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) as libc::time_t;
     unsafe { libc::localtime_r(&secs, &mut tm) };

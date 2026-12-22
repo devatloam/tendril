@@ -23,7 +23,7 @@ const THEME: Groups = &[("Theme", &["theme"])];
 const LOOK: Groups = &[
     ("Style", &["style", "selection", "icons"]),
     ("See-through", &["blur", "blur_style", "opacity"]),
-    ("Touches", &["glow", "gradient_divider"]),
+    ("Touches", &["glow", "gradient_divider", "skin_tone"]),
 ];
 const LAYOUT: Groups = &[("Layout", &["size", "details"]), ("Before you type", &["favourites", "quick_keys", "headings"])];
 const FILES: Groups = &[("Searching", &["index", "hidden", "gitignore", "recent"])];
@@ -39,6 +39,7 @@ thread_local! {
     static LINKS: RefCell<Vec<config::Quicklink>> = const { RefCell::new(Vec::new()) };
     static SNIPPETS: RefCell<Vec<config::Snippet>> = const { RefCell::new(Vec::new()) };
     static ALIASES: RefCell<Vec<config::Alias>> = const { RefCell::new(Vec::new()) };
+    static SHORTCUTS: RefCell<Vec<config::Shortcut>> = const { RefCell::new(Vec::new()) };
     /// File search's folders and patterns.
     static FILE_LISTS: RefCell<FileLists> = const { RefCell::new(FileLists { folders: Vec::new(), include: Vec::new(), exclude: Vec::new(), exclude_regex: Vec::new() }) };
     /// A change waiting for "Turn On" in the GPU question.
@@ -75,7 +76,7 @@ const OPENS_AT: (f64, f64) = (1100.0, 780.0);
 
 /// Where the window was and how big, when it was last closed: "x y width height", in pixels.
 fn place_path() -> std::path::PathBuf {
-    dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("tendril").join("settings-window")
+    crate::data::dir(dirs::data_dir()).join("settings-window")
 }
 
 fn saved_place() -> Option<(i32, i32, u32, u32)> {
@@ -224,6 +225,7 @@ fn fill(w: &SettingsWindow) {
         *s = config.snippet.iter().map(|s| config::Snippet { text: s.text.replace("\\n", "\n"), ..s.clone() }).collect()
     });
     ALIASES.with_borrow_mut(|a| *a = config.alias.clone());
+    SHORTCUTS.with_borrow_mut(|s| *s = config.shortcut.clone());
     let f = &config.files;
     FILE_LISTS.with_borrow_mut(|l| {
         *l = FileLists {
@@ -470,6 +472,13 @@ fn show_lists(w: &SettingsWindow) {
     prefs.set_aliases(model(ALIASES.with_borrow(|a| {
         a.iter().map(|a| entry(&a.word, "", &format!("Opens {}", if a.name.is_empty() { &a.id } else { &a.name }))).collect()
     })));
+    prefs.set_shortcuts(model(SHORTCUTS.with_borrow(|s| {
+        s.iter()
+            .map(|s| {
+                entry(if s.name.is_empty() { &s.id } else { &s.name }, &crate::hotkey::keycaps(&s.keys).join(" "), "Runs from anywhere")
+            })
+            .collect()
+    })));
     let strings = |list: &[String]| -> ModelRc<SharedString> {
         ModelRc::new(VecModel::from(list.iter().map(|s| s.as_str().into()).collect::<Vec<SharedString>>()))
     };
@@ -553,6 +562,13 @@ fn remove_entry(list: &str, i: usize) {
         "alias" => {
             ALIASES.with_borrow_mut(|a| take(a.len()).then(|| a.remove(i)));
             save_aliases();
+        }
+        "shortcut" => {
+            SHORTCUTS.with_borrow_mut(|s| take(s.len()).then(|| s.remove(i)));
+            if let Err(e) = config::save_shortcuts(&SHORTCUTS.with_borrow(|s| s.clone())) {
+                save_failed(e);
+            }
+            with_app(|a| a.settings_changed());
         }
         _ => {}
     }

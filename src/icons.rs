@@ -61,12 +61,36 @@ const BUILTIN: &[(&str, &[u8], &[u8])] = &[
     ("volume", include_bytes!("../ui/icons/volume.svg"), include_bytes!("../ui/icons/volume-solid.svg")),
     ("contrast", include_bytes!("../ui/icons/contrast.svg"), include_bytes!("../ui/icons/contrast-solid.svg")),
     ("trash", include_bytes!("../ui/icons/trash.svg"), include_bytes!("../ui/icons/trash-solid.svg")),
+    ("terminal", include_bytes!("../ui/icons/terminal.svg"), include_bytes!("../ui/icons/terminal-solid.svg")),
+    ("smile", include_bytes!("../ui/icons/smile.svg"), include_bytes!("../ui/icons/smile-solid.svg")),
+    ("pin", include_bytes!("../ui/icons/pin.svg"), include_bytes!("../ui/icons/pin-solid.svg")),
+    ("keyboard", include_bytes!("../ui/icons/keyboard.svg"), include_bytes!("../ui/icons/keyboard-solid.svg")),
+    ("left-half", include_bytes!("../ui/icons/left-half.svg"), include_bytes!("../ui/icons/left-half-solid.svg")),
+    ("right-half", include_bytes!("../ui/icons/right-half.svg"), include_bytes!("../ui/icons/right-half-solid.svg")),
+    ("top-half", include_bytes!("../ui/icons/top-half.svg"), include_bytes!("../ui/icons/top-half-solid.svg")),
+    ("bottom-half", include_bytes!("../ui/icons/bottom-half.svg"), include_bytes!("../ui/icons/bottom-half-solid.svg")),
+    ("top-left", include_bytes!("../ui/icons/top-left.svg"), include_bytes!("../ui/icons/top-left-solid.svg")),
+    ("top-right", include_bytes!("../ui/icons/top-right.svg"), include_bytes!("../ui/icons/top-right-solid.svg")),
+    ("bottom-left", include_bytes!("../ui/icons/bottom-left.svg"), include_bytes!("../ui/icons/bottom-left-solid.svg")),
+    ("bottom-right", include_bytes!("../ui/icons/bottom-right.svg"), include_bytes!("../ui/icons/bottom-right-solid.svg")),
+    ("first-third", include_bytes!("../ui/icons/first-third.svg"), include_bytes!("../ui/icons/first-third-solid.svg")),
+    ("middle-third", include_bytes!("../ui/icons/middle-third.svg"), include_bytes!("../ui/icons/middle-third-solid.svg")),
+    ("last-third", include_bytes!("../ui/icons/last-third.svg"), include_bytes!("../ui/icons/last-third-solid.svg")),
+    ("first-two-thirds", include_bytes!("../ui/icons/first-two-thirds.svg"), include_bytes!("../ui/icons/first-two-thirds-solid.svg")),
+    ("last-two-thirds", include_bytes!("../ui/icons/last-two-thirds.svg"), include_bytes!("../ui/icons/last-two-thirds-solid.svg")),
+    ("maximize", include_bytes!("../ui/icons/maximize.svg"), include_bytes!("../ui/icons/maximize-solid.svg")),
+    ("almost-maximize", include_bytes!("../ui/icons/almost-maximize.svg"), include_bytes!("../ui/icons/almost-maximize-solid.svg")),
+    ("center", include_bytes!("../ui/icons/center.svg"), include_bytes!("../ui/icons/center-solid.svg")),
+    ("next-screen", include_bytes!("../ui/icons/next-screen.svg"), include_bytes!("../ui/icons/next-screen-solid.svg")),
+    ("previous-screen", include_bytes!("../ui/icons/previous-screen.svg"), include_bytes!("../ui/icons/previous-screen-solid.svg")),
 ];
 
 /// Point sizes icons are shown at: a list row, a favourite tile, the details pane.
 pub const ROW: f32 = 20.0;
 pub const TILE: f32 = 40.0;
 pub const DETAIL: f32 = 56.0;
+/// An emoji in the picker.
+pub const EMOJI: f32 = 32.0;
 /// The most a picture's preview in the details pane can be, either way.
 pub const PREVIEW: f32 = 200.0;
 
@@ -147,8 +171,14 @@ impl Icons {
         match icon {
             Icon::File(path) if !is_vector(path) => Some(format!("{}@{px}", path.display())),
             Icon::Shell(name) => Some(format!("{}@{px}", shared(name).unwrap_or(name))),
+            Icon::Emoji(text) => Some(format!("emoji:{text}@{px}")),
             _ => None,
         }
+    }
+
+    /// Whether this was asked for and couldn't be had: an emoji newer than the system's font.
+    pub fn missing(&self, icon: &Icon, points: f32) -> bool {
+        self.key(icon, points).is_some_and(|k| matches!(self.loaded.get(&k), Some(None)))
     }
 
     /// The image for a row, its solid for when the row is selected, and the tint to draw it
@@ -161,7 +191,7 @@ impl Icons {
                 let key = path.to_string_lossy().into_owned();
                 self.loaded.entry(key).or_insert_with(|| Image::load_from_path(path).ok()).clone()
             }
-            Icon::File(_) | Icon::Shell(_) => {
+            Icon::File(_) | Icon::Shell(_) | Icon::Emoji(_) => {
                 let key = self.key(icon, points).expect("pixels have a key");
                 match self.loaded.get(&key) {
                     Some(found) => found.clone(),
@@ -175,15 +205,16 @@ impl Icons {
         };
         match loaded {
             Some(image) => (image.clone(), image, 0),
+            None if matches!(icon, Icon::Emoji(_)) => (Image::default(), Image::default(), 0),
             None => (self.builtin("app"), self.builtin_solid("app"), FALLBACK_TINT),
         }
     }
 
-    /// A picture file at most `PREVIEW` points either way, and its size in points; None until it
+    /// A picture file at most `points` either way, and its size in points; None until it
     /// arrives from the icon thread, or if it isn't a picture Tendril can read.
-    pub fn preview(&mut self, path: &Path) -> Option<(Image, f32, f32)> {
+    pub fn preview(&mut self, path: &Path, points: f32) -> Option<(Image, f32, f32)> {
         let icon = Icon::File(path.to_path_buf());
-        let key = self.key(&icon, PREVIEW)?;
+        let key = self.key(&icon, points)?;
         match self.loaded.get(&key) {
             Some(found) => {
                 let image = found.clone()?;
@@ -191,10 +222,20 @@ impl Icons {
                 Some((image, size.width as f32 / self.scale(), size.height as f32 / self.scale()))
             }
             None => {
-                self.request(key, icon, self.pixels(PREVIEW), false, false);
+                self.request(key, icon, self.pixels(points), false, false);
                 None
             }
         }
+    }
+
+    /// Lets go of the picker's emoji and big pictures: a megabyte or more, for one view.
+    pub fn drop_big(&mut self) {
+        let (emoji, scale) = (format!("@{}", self.pixels(EMOJI)), self.scale());
+        self.loaded.retain(|key, image| {
+            image.as_ref().is_none_or(|i| {
+                !(key.starts_with("emoji:") && key.ends_with(&emoji)) && i.size().width.max(i.size().height) as f32 <= PREVIEW * scale + 1.0
+            })
+        });
     }
 
     /// Loads these icons at `points` in the background, if they aren't already, so they're
@@ -277,6 +318,9 @@ fn is_vector(path: &Path) -> bool {
 const AHEAD_BATCH: Duration = Duration::from_secs(1);
 /// The longest a row's icon is held once loaded, so typing fast never keeps them all back.
 const ROWS_BATCH: Duration = Duration::from_millis(50);
+/// How long the emoji font is held once nothing more is asked for: scrolling through the picker
+/// asks again and again.
+const KEEP_FONT: Duration = Duration::from_secs(10);
 
 /// The icon thread: loads what rows are waiting on first, newest first so the rows on screen
 /// don't wait behind ones typed past, then icons made ahead. What rows are waiting on is handed
@@ -289,9 +333,15 @@ fn start_worker() -> Option<mpsc::Sender<Request>> {
         .stack_size(1024 * 1024)
         .spawn(move || {
             let (mut now, mut ahead) = (VecDeque::new(), VecDeque::new());
+            let mut font: Option<Option<crate::emoji::Font>> = None;
             loop {
                 if now.is_empty() && ahead.is_empty() {
-                    let Ok(r) = rx.recv() else { return };
+                    let mut next = if font.is_some() { rx.recv_timeout(KEEP_FONT).ok() } else { None };
+                    if next.is_none() {
+                        font = None;
+                        next = rx.recv().ok();
+                    }
+                    let Some(r) = next else { return };
                     queue(r, &mut now, &mut ahead);
                 }
                 let (started, mut waited_on, mut batch) = (Instant::now(), false, Vec::new());
@@ -301,7 +351,11 @@ fn start_worker() -> Option<mpsc::Sender<Request>> {
                     }
                     let Some(r) = now.pop_back().or_else(|| ahead.pop_front()) else { break };
                     waited_on |= !r.ahead;
-                    batch.push(Pixels { key: r.key, rgba: load_pixels(&r.icon, r.px, r.exact) });
+                    let rgba = match &r.icon {
+                        Icon::Emoji(text) => font.get_or_insert_with(crate::emoji::Font::load).as_mut().and_then(|f| f.draw(text, r.px)),
+                        icon => load_pixels(icon, r.px, r.exact),
+                    };
+                    batch.push(Pixels { key: r.key, rgba });
                     let elapsed = started.elapsed();
                     if (waited_on && (now.is_empty() || elapsed >= ROWS_BATCH)) || (now.is_empty() && elapsed > AHEAD_BATCH) {
                         break;
@@ -412,6 +466,11 @@ fn from_rgba(w: u32, h: u32, rgba: Vec<u8>) -> Option<Image> {
         return None;
     }
     Some(Image::from_rgba8_premultiplied(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&rgba, w, h)))
+}
+
+#[cfg(test)]
+pub fn exists(name: &str) -> bool {
+    BUILTIN.iter().any(|(n, ..)| *n == name)
 }
 
 #[cfg(test)]

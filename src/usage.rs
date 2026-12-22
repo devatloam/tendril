@@ -42,7 +42,7 @@ pub fn now() -> u64 {
 }
 
 pub fn path() -> PathBuf {
-    dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("tendril").join("usage.toml")
+    crate::data::dir(dirs::data_dir()).join("usage.toml")
 }
 
 impl Usage {

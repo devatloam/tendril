@@ -2,7 +2,8 @@ import { Theme } from "theme.slint";
 
 export struct Row {
     // 0 a section heading, 1 an item, 2 the calculator, 3 "nothing found",
-    // 4 a favourite's tile, 5 a setting in the Appearance view.
+    // 4 a favourite's tile, 5 a setting in the Appearance view, 6 keys to press, 7 a welcome,
+    // 8 an emoji in the picker, 9 a line of what a script printed.
     kind: int,
     x: length,
     y: length,
@@ -18,6 +19,8 @@ export struct Row {
     tint: int,
     // Its Ctrl+number, when quick keys are on.
     quick: string,
+    // Your shortcut or alias for it.
+    chip: string,
 }
 
 export struct Fact {
@@ -39,6 +42,8 @@ export struct Detail {
     preview-height: length,
     // The first lines of a text file; none when empty.
     text: string,
+    // Something copied: what it is fills the pane, over the facts.
+    clip: bool,
 }
 
 export struct ActionRow {
@@ -220,6 +225,12 @@ export component ItemRow inherits Rectangle {
                 }
             }
         }
+        if data.chip != "": VerticalLayout {
+            alignment: center;
+            Keycap {
+                label: data.chip;
+            }
+        }
         // Its Ctrl+number only while Ctrl is held, in place of what it is: a pair of keycaps on
         // every row made the right edge the loudest thing in the list.
         if data.kind != 5 && !(selected && hint != ""): Text {
@@ -371,6 +382,67 @@ export component DetailPane inherits Rectangle {
                 font-size: 12px;
                 wrap: word-wrap;
                 horizontal-stretch: 1;
+            }
+        }
+    }
+}
+
+// Something you copied: as much of it as fits, and what Tendril knows about it below.
+export component ClipPane inherits Rectangle {
+    in property <Detail> detail;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+        Rectangle {
+            vertical-stretch: 1;
+            border-radius: Theme.fluent ? 6px : 10px;
+            background: Theme.ink.with-alpha(0.04);
+            clip: true;
+            if detail.preview-width > 0: Image {
+                source: detail.preview;
+                width: detail.preview-width;
+                height: detail.preview-height;
+            }
+            if detail.preview-width == 0: Text {
+                x: 12px;
+                y: 10px;
+                width: parent.width - 24px;
+                height: parent.height - 20px;
+                text: detail.text;
+                color: Theme.ink;
+                font-size: 13px;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+        }
+
+        VerticalLayout {
+            for fact[i] in detail.facts: Rectangle {
+                height: 28px;
+                if i > 0: Rectangle {
+                    y: 0;
+                    height: 1px;
+                    background: Theme.line.with-alpha(0.7);
+                }
+                HorizontalLayout {
+                    padding-left: 4px;
+                    padding-right: 4px;
+                    Text {
+                        text: fact.label;
+                        color: Theme.ink-3;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: fact.value;
+                        color: Theme.ink-2;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        horizontal-alignment: right;
+                        horizontal-stretch: 1;
+                    }
+                }
             }
         }
     }

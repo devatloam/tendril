@@ -82,6 +82,11 @@ clipboard history. It runs on pushes that touch src/ or ui/ and by hand. Read th
 it (`01-first-start.png` …). Run it after changing anything Windows-specific; Clippy only proves it compiles. On Windows
 Tendril logs to `%LOCALAPPDATA%\tendril\tendril.log`.
 
+## Trying it beside the one you use
+
+Set `TENDRIL_HOME` to an empty folder and Tendril keeps everything there: config.toml, history, scripts, log. Put a
+config.toml with another `hotkey` and `onboarded = true` in it first, and the two don't notice each other.
+
 ## Trying it without a desktop
 
 Under Xvfb, with picom for blur and a wallpaper window behind:

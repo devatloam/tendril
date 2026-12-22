@@ -28,6 +28,8 @@ export global Prefs {
     in property <[Entry]> snippets;
     // An alias: its word in `name`, and "opens …" in `url`.
     in property <[Entry]> aliases;
+    // A shortcut: what it runs in `name`, its keys in `keyword`.
+    in property <[Entry]> shortcuts;
     in property <string> files-status;
     in property <[string]> folders;
     in property <[string]> include;
@@ -45,7 +47,7 @@ export global Prefs {
     callback chosen(string, int);
     callback start-recording();
     callback stop-recording();
-    // Which list ("search", "quicklink", "snippet", "alias"), where in it, and its fields. Saving
+    // Which list ("search", "quicklink", "snippet", "alias", "shortcut"), where in it, and its fields. Saving
     // returns what's wrong with it, or nothing when it was saved.
     callback entry-saved(string, int, string, string, string) -> string;
     callback entry-added(string);
@@ -311,6 +313,31 @@ component SearchPage inherits Page {
             }
             cancelled(i) => {
                 Prefs.entry-cancelled("alias", i);
+            }
+        }
+    }
+
+    Section {
+        Heading {
+            text: "Shortcuts";
+        }
+
+        Note {
+            text: "Keys that run one thing from anywhere, without opening Tendril first. To add one, select something in Tendril, press Ctrl K and choose Set Shortcut.";
+            font-size: 12px;
+        }
+
+        Rectangle {
+            height: 6px;
+        }
+
+        EntryList {
+            entries: Prefs.shortcuts;
+            icon: @image-url("icons/keyboard.svg");
+            empty: "None yet.";
+            fixed: true;
+            removed(i) => {
+                Prefs.entry-removed("shortcut", i);
             }
         }
     }
@@ -705,7 +732,7 @@ component AboutPage inherits Page {
 component FoundPage inherits Page {
     in property <string> search;
     if Prefs.found.length == 0: Note {
-        text: "No settings match “" + root.search + "”. Search engines, quicklinks, snippets and aliases are on the Search and Snippets pages.";
+        text: "No settings match “" + root.search + "”. Search engines, quicklinks, snippets, aliases and shortcuts are on the Search and Snippets pages.";
     }
     Groups {
         groups: Prefs.found;

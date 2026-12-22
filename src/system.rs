@@ -520,23 +520,24 @@ thread_local! {
     static CLIPBOARD: std::cell::RefCell<Option<arboard::Clipboard>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Puts a file itself on the clipboard, to paste into a folder or a chat.
-pub fn copy_file(path: &Path) -> Result<(), String> {
+fn with_clipboard(copy: impl FnOnce(&mut arboard::Clipboard) -> Result<(), arboard::Error>) -> Result<(), String> {
     CLIPBOARD.with_borrow_mut(|slot| {
         if slot.is_none() {
             *slot = Some(arboard::Clipboard::new().map_err(|e| e.to_string())?);
         }
-        let clipboard = slot.as_mut().expect("made above");
-        clipboard.set().file_list(&[path]).map_err(|e| e.to_string())
+        copy(slot.as_mut().expect("made above")).map_err(|e| e.to_string())
     })
 }
 
+/// Puts a file itself on the clipboard, to paste into a folder or a chat.
+pub fn copy_file(path: &Path) -> Result<(), String> {
+    with_clipboard(|c| c.set().file_list(&[path]))
+}
+
 pub fn copy(text: &str) -> Result<(), String> {
-    CLIPBOARD.with_borrow_mut(|slot| {
-        if slot.is_none() {
-            *slot = Some(arboard::Clipboard::new().map_err(|e| e.to_string())?);
-        }
-        let clipboard = slot.as_mut().expect("made above");
-        clipboard.set_text(text.to_string()).map_err(|e| e.to_string())
-    })
+    with_clipboard(|c| c.set_text(text.to_string()))
+}
+
+pub fn copy_picture(width: usize, height: usize, rgba: Vec<u8>) -> Result<(), String> {
+    with_clipboard(|c| c.set_image(arboard::ImageData { width, height, bytes: rgba.into() }))
 }

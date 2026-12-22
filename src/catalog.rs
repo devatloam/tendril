@@ -14,6 +14,8 @@ pub enum Icon {
     /// A shell item Windows draws the icon for, by its parsing name.
     #[cfg_attr(not(windows), allow(dead_code))]
     Shell(String),
+    /// Drawn from the system's emoji font (emoji.rs).
+    Emoji(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -30,6 +32,9 @@ pub enum Kind {
     Window,
     /// Text of yours to paste.
     Snippet,
+    /// A script of yours (scripts.rs).
+    Script,
+    Emoji,
 }
 
 impl Kind {
@@ -40,7 +45,8 @@ impl Kind {
             Kind::Link => "Quicklink",
             Kind::Window => "Window",
             Kind::Snippet => "Snippet",
-            Kind::Calculator | Kind::Fallback | Kind::File | Kind::Clip => "",
+            Kind::Script => "Script",
+            Kind::Calculator | Kind::Fallback | Kind::File | Kind::Clip | Kind::Emoji => "",
         }
     }
 }
@@ -94,6 +100,21 @@ pub enum Run {
     /// An open window, by the system's id for it.
     Window(u64),
     ClearClipboard,
+    /// The Arrange Window view.
+    ArrangeView,
+    /// Moves the window you were in.
+    Arrange(crate::arrange::Place),
+    /// The emoji picker.
+    EmojiView,
+    /// Pastes this emoji.
+    Emoji(String),
+    Script(crate::scripts::Script),
+    /// What's typed or picked for the script that's asking for something.
+    GiveArgument(String),
+    CreateScript,
+    ScriptsFolder,
+    /// Takes the keys away from what the Set Shortcut view is for.
+    RemoveShortcut,
     Quit,
 }
 
@@ -133,7 +154,8 @@ impl Item {
     pub fn verb(&self) -> &'static str {
         match self.run {
             Run::App(_) => "Open Application",
-            Run::Copy(_) => "Copy Answer",
+            Run::Copy(_) if self.kind == Kind::Calculator => "Copy Answer",
+            Run::Copy(_) => "Copy Output",
             Run::Url(_) if self.kind == Kind::Fallback => "Open in Browser",
             Run::Url(_) => "Open",
             Run::Setting(_) => "Change",
@@ -151,6 +173,13 @@ impl Item {
             Run::SaveAlias(ref w) if w.is_empty() => "Remove Alias",
             Run::SaveAlias(_) => "Save Alias",
             Run::AllFiles => "Show All",
+            Run::ArrangeView | Run::EmojiView | Run::ScriptsFolder => "Open",
+            Run::Arrange(_) => "Move Window",
+            Run::Emoji(_) if crate::clipboard::can_paste() => "Paste Emoji",
+            Run::Emoji(_) => "Copy Emoji",
+            Run::Script(_) => "Run Script",
+            Run::GiveArgument(_) => "Continue",
+            Run::RemoveShortcut => "Remove Shortcut",
             _ => "Run Command",
         }
     }
@@ -161,6 +190,7 @@ pub fn commands() -> Vec<Item> {
     // row under your hand is never Shut Down.
     let mut items = vec![
         Item::command("clipboard", "Clipboard History", "clipboard copied paste history clip", "clipboard", 7, Run::Clipboard),
+        Item::command("emoji", "Emoji", "emoji picker smiley emoticon symbols insert", "smile", 7, Run::EmojiView),
         Item::command("clear-clipboard", "Clear Clipboard History", "clipboard forget delete copied", "eraser", 7, Run::ClearClipboard),
         Item::command("appearance", "Appearance", "settings look theme blur glow compact details grid keys", "palette", 7, Run::Appearance),
         Item::command("settings", "Settings", "preferences options config hotkey shortcut tendril", "settings", 7, Run::Settings),
@@ -168,6 +198,8 @@ pub fn commands() -> Vec<Item> {
         Item::command("updates", "Check for Updates", "update upgrade new version", "download", 7, Run::CheckUpdates),
         Item::command("reload", "Reload Apps", "refresh rescan", "refresh", 7, Run::Reload),
         Item::command("index-files", "Index Files", "files search reindex rescan folders documents status", "folder", 7, Run::IndexFiles),
+        Item::command("create-script", "Create Script Command", "script new add shell python powershell", "terminal", 7, Run::CreateScript),
+        Item::command("scripts-folder", "Open Scripts Folder", "script commands folder", "folder", 7, Run::ScriptsFolder),
         Item::command("setup", "Set Up Tendril", "onboarding welcome walkthrough shortcut hotkey", "wave", 7, Run::Onboarding),
         Item::command("about", "About Tendril", "version info", "tendril", 7, Run::About),
     ];
@@ -190,6 +222,11 @@ pub fn commands() -> Vec<Item> {
     items.extend(windows_settings());
     if crate::switcher::available() {
         items.insert(1, Item::command("windows", "Switch Windows", "window switch focus alt tab open windows", "windows", 7, Run::Windows));
+        items.insert(
+            2,
+            Item::command("arrange", "Arrange Window", "window management move resize snap tile halves", "left-half", 7, Run::ArrangeView),
+        );
+        items.extend(crate::arrange::Place::ALL.map(arrange_item));
     }
     for p in crate::palettes::PALETTES {
         let mut item = Item::command(
@@ -204,6 +241,14 @@ pub fn commands() -> Vec<Item> {
         items.push(item);
     }
     items
+}
+
+fn arrange_item(place: crate::arrange::Place) -> Item {
+    let (id, title, keywords) = place.describe();
+    let icon = if place == crate::arrange::Place::Restore { "restart" } else { id };
+    let mut item = Item::command(&format!("arrange:{id}"), title, &format!("window arrange {keywords}"), icon, 7, Run::Arrange(place));
+    item.subtitle = "Arrange Window".into();
+    item
 }
 
 /// Your quicklinks as things to find by name.

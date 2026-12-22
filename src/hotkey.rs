@@ -1,27 +1,29 @@
-//! The keys that open Tendril from anywhere.
+//! The keys that open Tendril from anywhere, and the ones you've given to single commands and apps.
 //!
 //! Windows and macOS use the global-hotkey crate. On X11, Tendril grabs the key itself and its
 //! thread sleeps until X has an event, where the crate checks for one every 50ms. On Wayland
 //! there's no key to grab; bind `tendril toggle` in your desktop's settings.
 
 use crate::app::with_app;
-use crate::window;
 use global_hotkey::hotkey::HotKey;
 use std::cell::RefCell;
 
-fn pressed() {
-    let _ = slint::invoke_from_event_loop(|| {
-        with_app(|app| {
-            if let Some(ui) = app.ui.upgrade() {
-                window::toggle(&ui);
-            }
-        })
-    });
+fn pressed(key: u32) {
+    let _ = slint::invoke_from_event_loop(move || with_app(|app| app.keys_pressed(key)));
+}
+
+/// Keys that run one thing (config.toml's [[shortcut]]).
+struct ItemKeys {
+    hotkey: HotKey,
+    id: String,
+    /// Another app may hold them, so they don't work for now.
+    held: bool,
 }
 
 pub struct Hotkeys {
     backend: Option<Backend>,
     current: RefCell<Option<String>>,
+    items: RefCell<Vec<ItemKeys>>,
     paused: std::cell::Cell<bool>,
     /// The keys config.toml asks for, when another app holds them (Alt+Space often is, by
     /// Raycast or PowerToys Run on Windows).
@@ -32,7 +34,13 @@ impl Hotkeys {
     pub fn new() -> Hotkeys {
         let backend =
             Backend::new().map_err(|e| eprintln!("tendril: no global hotkey here ({e}); bind `tendril toggle` to a key instead")).ok();
-        Hotkeys { backend, current: RefCell::new(None), paused: std::cell::Cell::new(false), refused: RefCell::new(None) }
+        Hotkeys {
+            backend,
+            current: RefCell::new(None),
+            items: RefCell::default(),
+            paused: std::cell::Cell::new(false),
+            refused: RefCell::new(None),
+        }
     }
 
     /// Whether there's a global key to take here at all (not on Wayland).
@@ -63,45 +71,104 @@ impl Hotkeys {
     /// Takes `text` now, saying why not if it can't; the keys held before are kept then.
     pub fn change(&self, text: &str) -> Result<(), String> {
         let Some(backend) = &self.backend else { return Err("there's no global key to take here".into()) };
-        let hotkey: HotKey = text.parse().map_err(|e| format!("\"{text}\" isn't a key I understand ({e})"))?;
-        let before = self.current.replace(Some(text.to_string()));
+        let hotkey = parse(text)?;
+        if self.items.borrow().iter().any(|k| k.hotkey == hotkey) {
+            return Err("they already run something from Tendril".into());
+        }
+        let before = self.current.borrow().as_deref().and_then(|t| parse(t).ok());
+        if let Some(old) = before {
+            backend.release(old);
+        }
         // Taken even while paused, to find out now whether another app holds them; then let go
         // again until the pause ends.
-        let taken = backend.set(hotkey);
-        if taken.is_ok() && self.paused.get() {
-            backend.clear();
-        }
-        if taken.is_ok() {
-            *self.refused.borrow_mut() = None;
-        }
-        if let Err(e) = taken {
-            // Put the old keys back.
-            if let Some(old) = before.as_deref().and_then(|t| t.parse::<HotKey>().ok()) {
-                let _ = backend.set(old);
+        if let Err(e) = backend.take(hotkey) {
+            if let Some(old) = before.filter(|_| !self.paused.get()) {
+                let _ = backend.take(old);
             }
-            *self.current.borrow_mut() = before;
             return Err(format!("another app is using those keys ({e})"));
         }
+        if self.paused.get() {
+            backend.release(hotkey);
+        }
+        *self.current.borrow_mut() = Some(text.to_string());
+        *self.refused.borrow_mut() = None;
         Ok(())
     }
 
-    /// Lets go of the keys for a while, so you can press them to record new ones.
+    /// Takes the keys that run single things, in place of the ones held before.
+    pub fn set_items(&self, shortcuts: &[crate::config::Shortcut]) {
+        let Some(backend) = &self.backend else { return };
+        let mut items = self.items.borrow_mut();
+        let wanted: Vec<(HotKey, &str)> = shortcuts.iter().filter_map(|s| Some((parse(&s.keys).ok()?, s.id.as_str()))).collect();
+        if items.iter().map(|k| (k.hotkey, k.id.as_str())).eq(wanted.iter().copied()) {
+            return;
+        }
+        for old in items.drain(..).filter(|k| k.held) {
+            backend.release(old.hotkey);
+        }
+        for (hotkey, id) in wanted {
+            let held = !self.paused.get() && take_for(backend, hotkey, id);
+            items.push(ItemKeys { hotkey, id: id.to_string(), held });
+        }
+    }
+
+    /// Whether `text` could run something: nothing else uses it, in Tendril or any other app.
+    /// Called while paused, when Tendril holds none of its own. `id` is what it's for, whose keys
+    /// they may already be.
+    pub fn free(&self, text: &str, id: &str) -> Result<(), String> {
+        let Some(backend) = &self.backend else { return Err("there's no global key to take here".into()) };
+        let hotkey = parse(text)?;
+        if self.current.borrow().as_deref().and_then(|t| parse(t).ok()) == Some(hotkey) {
+            return Err("those open Tendril".into());
+        }
+        if self.items.borrow().iter().any(|k| k.hotkey == hotkey && k.id != id) {
+            return Err("they already run something else".into());
+        }
+        backend.take(hotkey).map_err(|e| format!("another app is using those keys ({e})"))?;
+        backend.release(hotkey);
+        Ok(())
+    }
+
+    /// What a press runs, by its id in the list; None for the keys that open Tendril.
+    pub fn item(&self, key: u32) -> Option<String> {
+        self.items.borrow().iter().find(|k| k.hotkey.id() == key).map(|k| k.id.clone())
+    }
+
+    /// Lets go of every key for a while, so you can press them to record new ones.
     pub fn pause(&self) {
-        if !self.paused.replace(true)
-            && let Some(backend) = &self.backend
-        {
-            backend.clear();
+        if self.paused.replace(true) {
+            return;
+        }
+        let Some(backend) = &self.backend else { return };
+        if let Some(open) = self.current.borrow().as_deref().and_then(|t| parse(t).ok()) {
+            backend.release(open);
+        }
+        for keys in self.items.borrow_mut().iter_mut().filter(|k| k.held) {
+            backend.release(keys.hotkey);
+            keys.held = false;
         }
     }
 
     pub fn resume(&self) {
-        if self.paused.replace(false)
-            && let (Some(backend), Some(text)) = (&self.backend, self.current.borrow().clone())
-            && let Ok(hotkey) = text.parse::<HotKey>()
-        {
-            let _ = backend.set(hotkey);
+        if !self.paused.replace(false) {
+            return;
+        }
+        let Some(backend) = &self.backend else { return };
+        if let Some(open) = self.current.borrow().as_deref().and_then(|t| parse(t).ok()) {
+            let _ = backend.take(open);
+        }
+        for keys in self.items.borrow_mut().iter_mut() {
+            keys.held = take_for(backend, keys.hotkey, &keys.id);
         }
     }
+}
+
+fn parse(text: &str) -> Result<HotKey, String> {
+    text.parse().map_err(|e| format!("\"{text}\" isn't a key I understand ({e})"))
+}
+
+fn take_for(backend: &Backend, hotkey: HotKey, id: &str) -> bool {
+    backend.take(hotkey).map_err(|e| eprintln!("tendril: couldn't take {hotkey} for {id} ({e})")).is_ok()
 }
 
 /// The shortcut for a key press from the window, as config.toml spells it ("Ctrl+Shift+Space"),
@@ -152,6 +219,15 @@ fn key_name(text: &str) -> Option<String> {
         '-' => "Minus".into(),
         '=' => "Equal".into(),
         '`' => "Backquote".into(),
+        '\n' => "Enter".into(),
+        '\u{F700}' => "ArrowUp".into(),
+        '\u{F701}' => "ArrowDown".into(),
+        '\u{F702}' => "ArrowLeft".into(),
+        '\u{F703}' => "ArrowRight".into(),
+        '\u{F729}' => "Home".into(),
+        '\u{F72B}' => "End".into(),
+        '\u{F72C}' => "PageUp".into(),
+        '\u{F72D}' => "PageDown".into(),
         // Slint's function keys, F1 to F12.
         '\u{F704}'..='\u{F70F}' => format!("F{}", c as u32 - 0xF704 + 1),
         _ => return None,
@@ -170,6 +246,12 @@ pub fn keycaps(combo: &str) -> Vec<String> {
                 "alt" | "option" => if mac { "⌥" } else { "Alt" }.to_string(),
                 "shift" => if mac { "⇧" } else { "Shift" }.to_string(),
                 "super" | "meta" | "cmd" | "command" => if mac { "⌘" } else { "Super" }.to_string(),
+                "arrowup" | "up" => "↑".to_string(),
+                "arrowdown" | "down" => "↓".to_string(),
+                "arrowleft" | "left" => "←".to_string(),
+                "arrowright" | "right" => "→".to_string(),
+                "pageup" => "PgUp".to_string(),
+                "pagedown" => "PgDn".to_string(),
                 _ => p.strip_prefix("Key").or_else(|| p.strip_prefix("Digit")).unwrap_or(p).to_string(),
             }
         })
@@ -179,7 +261,6 @@ pub fn keycaps(combo: &str) -> Vec<String> {
 #[cfg(not(target_os = "linux"))]
 struct Backend {
     manager: global_hotkey::GlobalHotKeyManager,
-    current: RefCell<Option<HotKey>>,
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -190,29 +271,23 @@ impl Backend {
         GlobalHotKeyEvent::set_event_handler(Some(|event: GlobalHotKeyEvent| {
             eprintln!("tendril: shortcut {:?}", event.state);
             if event.state == HotKeyState::Pressed {
-                pressed();
+                pressed(event.id);
             }
         }));
-        Ok(Backend { manager, current: RefCell::new(None) })
+        Ok(Backend { manager })
     }
 
-    fn clear(&self) {
-        if let Some(old) = self.current.take() {
-            let gone = self.manager.unregister(old);
-            eprintln!("tendril: let go of {old} ({gone:?})");
-        }
+    fn release(&self, hotkey: HotKey) {
+        let gone = self.manager.unregister(hotkey);
+        eprintln!("tendril: let go of {hotkey} ({gone:?})");
     }
 
-    fn set(&self, hotkey: HotKey) -> Result<(), String> {
-        self.clear();
+    fn take(&self, hotkey: HotKey) -> Result<(), String> {
         let taken = self.manager.register(hotkey);
         eprintln!("tendril: took {hotkey} ({taken:?})");
-        taken.map_err(|e| e.to_string())?;
-        *self.current.borrow_mut() = Some(hotkey);
-        Ok(())
+        taken.map_err(|e| e.to_string())
     }
 }
-
 #[cfg(target_os = "linux")]
 use x11::Backend;
 
@@ -225,8 +300,8 @@ mod x11 {
     use x11rb::protocol::xproto::{ConnectionExt, GrabMode, ModMask};
     use x11rb::rust_connection::RustConnection;
 
-    /// The key and modifiers grabbed, as X numbers them.
-    type Grabbed = Option<(u8, u16)>;
+    /// Each key and its modifiers grabbed, as X numbers them, and the hotkey's own id.
+    type Grabbed = Vec<(u8, u16, u32)>;
 
     pub struct Backend {
         conn: Arc<RustConnection>,
@@ -256,27 +331,26 @@ mod x11 {
             Ok(Backend { conn, root, grabbed })
         }
 
-        pub fn clear(&self) {
+        pub fn release(&self, hotkey: HotKey) {
             if let Ok(mut grabbed) = self.grabbed.lock()
-                && let Some((code, old)) = grabbed.take()
+                && let Some(at) = grabbed.iter().position(|(_, _, id)| *id == hotkey.id())
             {
-                for lock in LOCKS {
-                    let _ = self.conn.ungrab_key(code, self.root, ModMask::from(old | lock));
-                }
-                let _ = self.conn.flush();
+                let (code, mods, _) = grabbed.remove(at);
+                self.ungrab(code, mods);
             }
         }
 
-        pub fn set(&self, hotkey: HotKey) -> Result<(), String> {
+        fn ungrab(&self, code: u8, mods: u16) {
+            for lock in LOCKS {
+                let _ = self.conn.ungrab_key(code, self.root, ModMask::from(mods | lock));
+            }
+            let _ = self.conn.flush();
+        }
+
+        pub fn take(&self, hotkey: HotKey) -> Result<(), String> {
             let keysym = keysym(hotkey.key).ok_or("that key isn't supported yet")?;
             let keycode = self.keycode(keysym).ok_or("no key on this keyboard makes that")?;
             let mods = modifiers(hotkey.mods);
-            let mut grabbed = self.grabbed.lock().map_err(|e| e.to_string())?;
-            if let Some((code, old)) = grabbed.take() {
-                for lock in LOCKS {
-                    let _ = self.conn.ungrab_key(code, self.root, ModMask::from(old | lock));
-                }
-            }
             for lock in LOCKS {
                 let grab = self
                     .conn
@@ -285,17 +359,13 @@ mod x11 {
                     .and_then(|cookie| cookie.check().map_err(|e| format!("{e:?}")));
                 if let Err(e) = grab {
                     // Another app holds them: let go of the variants already taken.
-                    for lock in LOCKS {
-                        let _ = self.conn.ungrab_key(keycode, self.root, ModMask::from(mods | lock));
-                    }
-                    let _ = self.conn.flush();
+                    self.ungrab(keycode, mods);
                     return Err(e);
                 }
             }
-            *grabbed = Some((keycode, mods));
+            self.grabbed.lock().map_err(|e| e.to_string())?.push((keycode, mods, hotkey.id()));
             Ok(())
         }
-
         fn keycode(&self, keysym: u32) -> Option<u8> {
             let setup = self.conn.setup();
             let (min, max) = (setup.min_keycode, setup.max_keycode);
@@ -311,11 +381,13 @@ mod x11 {
         while let Ok(event) = conn.wait_for_event() {
             match event {
                 Event::KeyPress(e) => {
-                    let wanted = grabbed.lock().ok().and_then(|g| *g);
+                    let state = u16::from(e.state) & RELEVANT;
+                    let ours =
+                        grabbed.lock().ok().and_then(|g| g.iter().find(|(code, mods, _)| (*code, *mods) == (e.detail, state)).copied());
                     // A held key repeats as a release and a press with the same timestamp.
                     let repeat = e.time == last_release;
-                    if wanted == Some((e.detail, u16::from(e.state) & RELEVANT)) && !repeat {
-                        super::pressed();
+                    if let Some((_, _, id)) = ours.filter(|_| !repeat) {
+                        super::pressed(id);
                     }
                 }
                 Event::KeyRelease(e) => last_release = e.time,
@@ -374,6 +446,14 @@ mod x11 {
             BracketLeft => 0x5b,
             BracketRight => 0x5d,
             Backslash => 0x5c,
+            Home => 0xff50,
+            ArrowLeft => 0xff51,
+            ArrowUp => 0xff52,
+            ArrowRight => 0xff53,
+            ArrowDown => 0xff54,
+            PageUp => 0xff55,
+            PageDown => 0xff56,
+            End => 0xff57,
             _ => return None,
         })
     }
@@ -391,6 +471,8 @@ mod tests {
         assert_eq!(shortcut("\u{F70B}", false, false, false, false).as_deref(), Some("F8"));
         assert_eq!(shortcut("k", false, false, false, false), None, "a plain letter is typing, not a shortcut");
         assert_eq!(shortcut("k", false, false, true, false), None);
+        assert_eq!(shortcut("\u{F702}", ctrl, true, false, !ctrl).as_deref(), Some("Ctrl+Alt+ArrowLeft"));
+        assert_eq!(shortcut("\u{F702}", false, false, false, false), None, "an arrow alone moves the selection");
         // Slint reports a modifier pressed on its own as a key of its own (Shift is U+10, Control
         // U+11, Alt U+12, Meta U+17): those are the start of a shortcut, never one by themselves.
         for alone in ["\u{10}", "\u{11}", "\u{12}", "\u{17}"] {
@@ -399,6 +481,7 @@ mod tests {
         if !cfg!(target_os = "macos") {
             assert_eq!(keycaps("Ctrl+Shift+KeyK"), ["Ctrl", "Shift", "K"]);
             assert_eq!(keycaps("Alt+Space"), ["Alt", "Space"]);
+            assert_eq!(keycaps("Ctrl+Alt+ArrowLeft"), ["Ctrl", "Alt", "←"]);
         }
     }
 }

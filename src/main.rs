@@ -4,6 +4,7 @@
 mod app;
 mod appearance;
 mod apps;
+mod arrange;
 mod autostart;
 mod browser;
 mod calc;
@@ -11,6 +12,8 @@ mod catalog;
 mod clipboard;
 mod config;
 mod data;
+mod dates;
+mod emoji;
 mod files;
 mod fluent;
 mod hotkey;
@@ -18,6 +21,7 @@ mod icons;
 mod ipc;
 mod palettes;
 mod paths;
+mod scripts;
 mod search;
 mod settings;
 mod sites;
@@ -141,7 +145,7 @@ fn log_to_file() {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::Console::{STD_ERROR_HANDLE, SetStdHandle};
-    let Some(dir) = dirs::data_local_dir().map(|d| d.join("tendril")) else { return };
+    let dir = data::dir(dirs::data_local_dir());
     let _ = std::fs::create_dir_all(&dir);
     if let Ok(file) = std::fs::File::create(dir.join("tendril.log")) {
         unsafe {
@@ -171,6 +175,7 @@ fn run(start_hidden: bool, appearance: bool, open_settings: bool) -> Result<(), 
 
     let hotkeys = hotkey::Hotkeys::new();
     hotkeys.set(&app.config.borrow().hotkey);
+    hotkeys.set_items(&app.config.borrow().shortcut);
     app.set_hotkeys(hotkeys);
     app.start_update_checks();
     app.start_clipboard();

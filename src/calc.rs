@@ -1,4 +1,4 @@
-//! Sums typed into the search field: `12 * (3 + 4)`, `2^10`, `sqrt 2`, `15% * 80`.
+//! Sums typed into the search field: `12 * (3 + 4)`, `2^10`, `sqrt 2`, `15% of 80`, `255 in hex`.
 //! A small recursive descent parser; nothing is evaluated that isn't arithmetic.
 
 pub struct Answer {
@@ -18,6 +18,9 @@ pub fn evaluate(input: &str) -> Option<Answer> {
     if let Some(answer) = convert(input) {
         return Some(answer);
     }
+    if let Some(answer) = crate::dates::evaluate(input, &crate::snippets::now()) {
+        return Some(answer);
+    }
     if !looks_like_sum(input) {
         return None;
     }
@@ -26,7 +29,7 @@ pub fn evaluate(input: &str) -> Option<Answer> {
 }
 
 fn arithmetic(input: &str) -> Option<f64> {
-    let mut parser = Parser { src: input.as_bytes(), pos: 0 };
+    let mut parser = Parser { src: input.as_bytes(), pos: 0, percent: false };
     let value = parser.expr()?;
     parser.space();
     (parser.pos == parser.src.len() && value.is_finite()).then_some(value)
@@ -125,6 +128,9 @@ fn find_unit(name: &str) -> Option<&'static Unit> {
 fn convert(input: &str) -> Option<Answer> {
     let (left, target) =
         [" in ", " to ", " as ", " -> ", "->"].iter().filter_map(|sep| input.rsplit_once(sep)).max_by_key(|(l, _)| l.len())?;
+    if let Some(based) = in_base(left, target.trim()) {
+        return Some(based);
+    }
     let to = find_unit(target)?;
     // The amount, then the unit: the unit is what follows the last digit or bracket.
     let left = left.trim();
@@ -151,11 +157,30 @@ fn convert(input: &str) -> Option<Answer> {
     Some(Answer { shown: format!("{}{sep}{name}", format(value, true)), plain: format(value, false) })
 }
 
+/// `255 in hex`, `0xff to binary`: a whole number written another way.
+fn in_base(left: &str, target: &str) -> Option<Answer> {
+    let write: fn(u64) -> String = match target.to_lowercase().as_str() {
+        "hex" | "hexadecimal" => |n| format!("0x{n:X}"),
+        "bin" | "binary" => |n| format!("0b{n:b}"),
+        "oct" | "octal" => |n| format!("0o{n:o}"),
+        "dec" | "decimal" => |n| n.to_string(),
+        _ => return None,
+    };
+    let value = arithmetic(left.trim())?;
+    // Past 2^53 a sum isn't exact any more.
+    if value < 0.0 || value.fract() != 0.0 || value > 9_007_199_254_740_992.0 {
+        return None;
+    }
+    let text = write(value as u64);
+    Some(Answer { shown: text.clone(), plain: text })
+}
+
 fn looks_like_sum(s: &str) -> bool {
     let has_op = s.chars().skip(1).any(|c| "+-*/^%×÷(".contains(c)) || s.starts_with('(') || s.contains(" mod ");
     let has_fn = FUNCTIONS.iter().any(|(name, _)| s.starts_with(name));
     let starts_well = s.starts_with(|c: char| c.is_ascii_digit() || "(.-".contains(c));
-    (has_op && starts_well) || has_fn || s == "pi"
+    let based = ["0x", "0b", "0o"].iter().any(|p| s.to_lowercase().starts_with(p));
+    (has_op && starts_well) || has_fn || based || s == "pi"
 }
 
 type Function = (&'static str, fn(f64) -> f64);
@@ -180,6 +205,8 @@ const FUNCTIONS: &[Function] = &[
 struct Parser<'a> {
     src: &'a [u8],
     pos: usize,
+    /// What was read last was a percentage on its own, like the 15% in `80 + 15%`.
+    percent: bool,
 }
 
 impl Parser<'_> {
@@ -202,18 +229,24 @@ impl Parser<'_> {
     // expr := term (('+' | '-') term)*
     fn expr(&mut self) -> Option<f64> {
         let mut value = self.term()?;
+        let mut percent = self.percent;
         loop {
-            if self.eat("+") {
-                value += self.term()?;
+            let sign = if self.eat("+") {
+                1.0
             } else if self.eat("-") {
-                value -= self.term()?;
+                -1.0
             } else {
+                self.percent = percent;
                 return Some(value);
-            }
+            };
+            let next = self.term()?;
+            // 80 + 15% is 15% more than 80; 5% + 15% is just 20%.
+            value += sign * if self.percent && !percent { value * next } else { next };
+            percent &= self.percent;
         }
     }
 
-    // term := power (('*' | '/' | 'mod') power)*
+    // term := power (('*' | '/' | 'mod' | 'of' | 'off') power)*
     fn term(&mut self) -> Option<f64> {
         let mut value = self.power()?;
         loop {
@@ -223,9 +256,14 @@ impl Parser<'_> {
                 value /= self.power()?;
             } else if self.eat("mod") {
                 value %= self.power()?;
+            } else if self.percent && self.eat("off ") {
+                value = self.power()? * (1.0 - value);
+            } else if self.percent && self.eat("of ") {
+                value *= self.power()?;
             } else {
                 return Some(value);
             }
+            self.percent = false;
         }
     }
 
@@ -233,7 +271,9 @@ impl Parser<'_> {
     fn power(&mut self) -> Option<f64> {
         let base = self.unary()?;
         if self.eat("^") || self.eat("**") {
-            return Some(base.powf(self.power()?));
+            let raised = base.powf(self.power()?);
+            self.percent = false;
+            return Some(raised);
         }
         Some(base)
     }
@@ -247,7 +287,8 @@ impl Parser<'_> {
         }
         let value = self.atom()?;
         // A percent sign after a number is that many hundredths.
-        if self.eat("%") { Some(value / 100.0) } else { Some(value) }
+        self.percent = self.eat("%");
+        if self.percent { Some(value / 100.0) } else { Some(value) }
     }
 
     fn atom(&mut self) -> Option<f64> {
@@ -276,12 +317,25 @@ impl Parser<'_> {
 
     fn number(&mut self) -> Option<f64> {
         self.space();
+        for (prefix, radix) in [("0x", 16), ("0b", 2), ("0o", 8)] {
+            if self.src[self.pos..].get(..2).is_some_and(|s| s.eq_ignore_ascii_case(prefix.as_bytes())) {
+                let digits = &self.src[self.pos + 2..];
+                let n = digits.iter().take_while(|c| c.is_ascii_alphanumeric()).count();
+                self.pos += 2 + n;
+                return u64::from_str_radix(std::str::from_utf8(&digits[..n]).ok()?, radix).ok().map(|v| v as f64);
+            }
+        }
         let start = self.pos;
-        while self.src.get(self.pos).is_some_and(|c| c.is_ascii_digit() || *c == b'.' || *c == b'_') {
+        while let Some(c) = self.src.get(self.pos) {
+            // A comma only as it separates thousands: 1,250.
+            let after = &self.src[self.pos + 1..];
+            let thousands = *c == b',' && after.iter().take_while(|c| c.is_ascii_digit()).count() == 3 && self.pos > start;
+            if !(c.is_ascii_digit() || *c == b'.' || *c == b'_' || thousands) {
+                break;
+            }
             self.pos += 1;
         }
-        let text: String = std::str::from_utf8(&self.src[start..self.pos]).ok()?.replace('_', "");
-        text.parse().ok()
+        std::str::from_utf8(&self.src[start..self.pos]).ok()?.replace(['_', ','], "").parse().ok()
     }
 }
 
@@ -334,6 +388,31 @@ mod tests {
         assert_eq!(shown("2 × 3").as_deref(), Some("6"));
         assert_eq!(shown("(2+3").as_deref(), Some("5"));
         assert_eq!(evaluate("0.1+0.2").map(|a| a.plain).as_deref(), Some("0.3"));
+    }
+
+    #[test]
+    fn percentages() {
+        assert_eq!(shown("20% of 80").as_deref(), Some("16"));
+        assert_eq!(shown("80 + 15%").as_deref(), Some("92"));
+        assert_eq!(shown("80 - 25%").as_deref(), Some("60"));
+        assert_eq!(shown("100 + 10% + 10%").as_deref(), Some("121"));
+        assert_eq!(shown("5% + 15%").as_deref(), Some("0.2"));
+        assert_eq!(shown("80 + 15% * 2").as_deref(), Some("80.3"));
+        assert_eq!(shown("30% off 1,250").as_deref(), Some("875"));
+        assert!(evaluate("100% of the time").is_none());
+    }
+
+    #[test]
+    fn other_bases() {
+        assert_eq!(shown("255 in hex").as_deref(), Some("0xFF"));
+        assert_eq!(shown("0xff").as_deref(), Some("255"));
+        assert_eq!(shown("0xFF + 1").as_deref(), Some("256"));
+        assert_eq!(shown("0b1010 to decimal").as_deref(), Some("10"));
+        assert_eq!(shown("2^10 in binary").as_deref(), Some("0b10000000000"));
+        assert_eq!(shown("1,250 + 1,000,000").as_deref(), Some("1,001,250"));
+        assert!(evaluate("1.5 in hex").is_none());
+        assert!(evaluate("0xzz").is_none());
+        assert!(evaluate("days until christmas").is_some(), "dates are asked about here too");
     }
 
     #[test]

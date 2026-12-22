@@ -544,7 +544,7 @@ fn rules_key(files: &Files) -> u64 {
 /// The index as kept between runs: a path a line, "d" or "f" and a tab before it, under a line
 /// saying when it was made (see `Stamp`).
 pub fn cache_path() -> PathBuf {
-    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("tendril").join("files.txt")
+    crate::data::dir(dirs::cache_dir()).join("files.txt")
 }
 
 fn save(index: &Index, stamp: &Stamp, path: &Path) {

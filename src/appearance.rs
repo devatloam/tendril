@@ -174,6 +174,25 @@ pub fn settings(config: &Config) -> Vec<Setting> {
         None,
         on_off(config.clipboard_history),
     );
+    add(
+        "skin_tone",
+        "Emoji skin tone",
+        "For the emoji picker's hands and people",
+        "smile",
+        7,
+        None,
+        texts(
+            &[
+                ("none", "None"),
+                ("light", "Light"),
+                ("medium-light", "Medium Light"),
+                ("medium", "Medium"),
+                ("medium-dark", "Medium Dark"),
+                ("dark", "Dark"),
+            ],
+            &config.skin_tone,
+        ),
+    );
     add("site_icons", "Website icons", "Quicklinks show their site's icon, fetched once", "globe", 7, None, on_off(config.site_icons));
     add(
         "previews",

@@ -21,6 +21,17 @@ pub fn list() -> Vec<Win> {
     imp::list().unwrap_or_default()
 }
 
+/// The window you're in, or the one you were in last when that's the desktop or the taskbar.
+pub fn front() -> Option<u64> {
+    imp::front().or_else(|| list().first().map(|w| w.id))
+}
+
+// What arrange.rs asks for windows with, too.
+#[cfg(windows)]
+pub use imp::handle;
+#[cfg(target_os = "linux")]
+pub use imp::{Error, atom, message, words};
+
 pub fn focus(id: u64) -> Result<(), String> {
     imp::focus(id)
 }
@@ -37,17 +48,17 @@ mod imp {
     use x11rb::rust_connection::RustConnection;
     use x11rb::wrapper::ConnectionExt as _;
 
-    type Error = Box<dyn std::error::Error>;
+    pub type Error = Box<dyn std::error::Error>;
 
     pub fn available() -> bool {
         std::env::var_os("DISPLAY").is_some() && std::env::var("XDG_SESSION_TYPE").map_or(true, |t| t != "wayland")
     }
 
-    fn atom(conn: &RustConnection, name: &str) -> Result<u32, Error> {
+    pub fn atom(conn: &RustConnection, name: &str) -> Result<u32, Error> {
         Ok(conn.intern_atom(false, name.as_bytes())?.reply()?.atom)
     }
 
-    fn words(conn: &RustConnection, window: Window, property: u32, kind: impl Into<u32>) -> Result<Vec<u32>, Error> {
+    pub fn words(conn: &RustConnection, window: Window, property: u32, kind: impl Into<u32>) -> Result<Vec<u32>, Error> {
         let reply = conn.get_property(false, window, property, kind, 0, 4096)?.reply()?;
         Ok(reply.value32().map(Iterator::collect).unwrap_or_default())
     }
@@ -96,8 +107,19 @@ mod imp {
         Ok(found)
     }
 
+    /// The active window, unless it's Tendril's own or not one you'd switch to.
+    pub fn front() -> Option<u64> {
+        let active = || -> Result<u32, Error> {
+            let (conn, screen) = x11rb::connect(None)?;
+            let root = conn.setup().roots[screen].root;
+            Ok(words(&conn, root, atom(&conn, "_NET_ACTIVE_WINDOW")?, AtomEnum::WINDOW)?.first().copied().unwrap_or(0))
+        };
+        let active = u64::from(active().ok()?);
+        list().ok()?.iter().any(|w| w.id == active).then_some(active)
+    }
+
     /// Asks the window manager, which decides; source 2 says a pager-like tool asked for it.
-    fn message(id: u64, kind: &str, data: [u32; 5]) -> Result<(), String> {
+    pub fn message(id: u64, kind: &str, data: [u32; 5]) -> Result<(), String> {
         let run = || -> Result<(), Error> {
             let (conn, screen) = x11rb::connect(None)?;
             let root = conn.setup().roots[screen].root;
@@ -128,8 +150,9 @@ mod imp {
         OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
-        IsIconic, IsWindowVisible, PostMessageW, SW_RESTORE, SetForegroundWindow, ShowWindow, WM_CLOSE, WS_EX_TOOLWINDOW,
+        EnumWindows, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, SW_RESTORE, SetForegroundWindow, ShowWindow, WM_CLOSE,
+        WS_EX_TOOLWINDOW,
     };
     use windows::core::{BOOL, PWSTR};
 
@@ -147,6 +170,11 @@ mod imp {
         unsafe { EnumWindows(Some(each), LPARAM(&mut handles as *mut Vec<HWND> as isize)) }.map_err(|e| e.to_string())?;
         let ours = std::process::id();
         Ok(handles.into_iter().filter_map(|w| unsafe { describe(w, ours) }).collect())
+    }
+
+    /// The window in front, unless it's Tendril's own or not one you'd switch to.
+    pub fn front() -> Option<u64> {
+        unsafe { describe(GetForegroundWindow(), std::process::id()) }.map(|w| w.id)
     }
 
     /// A window as the taskbar would show it, or None for the many it wouldn't.
@@ -194,7 +222,7 @@ mod imp {
         }
     }
 
-    fn handle(id: u64) -> HWND {
+    pub fn handle(id: u64) -> HWND {
         HWND(id as usize as *mut _)
     }
 
@@ -224,6 +252,10 @@ mod imp {
 
     pub fn list() -> Result<Vec<Win>, String> {
         Ok(Vec::new())
+    }
+
+    pub fn front() -> Option<u64> {
+        None
     }
 
     pub fn focus(_id: u64) -> Result<(), String> {

@@ -16,6 +16,10 @@ pub enum Line {
     Favourites(Vec<Item>),
     /// A big welcome, with the shapes: the walkthrough's first and last steps.
     Hero(String, String),
+    /// The emoji picker's cells, side by side.
+    Grid(Vec<Item>),
+    /// Lines of text, as a terminal shows them, and the item they're all for.
+    Text(Item, Vec<String>),
 }
 
 const MAX_RESULTS: usize = 40;
@@ -194,7 +198,7 @@ fn fill(url: &str, text: &str) -> String {
 /// What you pinned, in your order, then what you use most.
 pub fn favourites<'a>(catalog: &'a [Item], usage: &Usage) -> Vec<&'a Item> {
     let pinned = usage.pinned().iter().filter_map(|id| catalog.iter().find(|i| &i.id == id));
-    let used = usage.top(SUGGESTIONS).into_iter().filter_map(|id| catalog.iter().find(|i| i.id == id));
+    let used = usage.top(usize::MAX).into_iter().filter_map(|id| catalog.iter().find(|i| i.id == id));
     let mut top: Vec<&Item> = Vec::new();
     for item in pinned.chain(used) {
         if top.len() < SUGGESTIONS.max(usage.pinned().len()) && !top.iter().any(|t| t.id == item.id) {
@@ -229,7 +233,9 @@ fn root(catalog: &[Item], usage: &Usage) -> Vec<Line> {
         catalog
             .iter()
             .filter(|i| {
-                i.kind == Kind::Command && !matches!(i.run, Run::Theme(_) | Run::Setting(_)) && !i.id.starts_with("cmd:ms-settings")
+                i.kind == Kind::Command
+                    && !matches!(i.run, Run::Theme(_) | Run::Setting(_) | Run::Arrange(_))
+                    && !i.id.starts_with("cmd:ms-settings")
             })
             .filter(|i| !top.iter().any(|t| t.id == i.id))
             .map(|i| Line::Item(i.clone())),

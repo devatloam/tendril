@@ -39,9 +39,10 @@ made by Loam alongside [Blight](https://github.com/bluejutzu/blight).
 - **Yours.** No account, no AI, no tracking. It asks GitHub for updates and each quicklink's site for its icon, and
   both can be turned off.
 - **One field for everything.** Apps, files, sums, web searches, quicklinks, system commands, Windows Settings pages,
-  clipboard history and open windows.
+  clipboard history, emoji, open windows and where they sit, and your own scripts.
 - **Your icons, in their colours.** Apps, files and sites keep their own icons; Tendril draws only its own commands.
-- **The keyboard all the way.** Ctrl K lists what you can do with anything; quick keys open the first nine rows.
+- **The keyboard all the way.** Ctrl K lists what you can do with anything; quick keys open the first nine rows, and
+  anything can have a shortcut of its own that works from anywhere.
 - **Made to look at.** See-through with blur, eight palettes from Blight, Flat or Modern, compact or with details.
 - **At home on Windows.** There, the launcher and Settings follow Windows 11's own design: its greys, the accent you
   picked, Segoe UI, and lists and controls drawn as Windows draws them.
@@ -122,6 +123,11 @@ opens it in 2 to 3 ms (the window is kept there, hidden, rather than made afresh
 | Enter | Open the app, run the command, copy the answer |
 | Ctrl Enter | The second action: show the app in your file manager, copy a link |
 | Ctrl K | All actions for the selected item, with their own search |
+| Ctrl Shift K, Ctrl Shift A | Give the selected item its own shortcut, or an alias |
+| Ctrl Shift F | Add it to Favourites, or take it out |
+| Ctrl Shift C, Ctrl T | Copy a file's path, or open it in a terminal |
+| Ctrl Shift P, Ctrl Delete | Pin a copy in Clipboard History, or delete it |
+| Ctrl W | Close the selected window, in Switch Windows |
 | Esc | Clear what you typed, then close |
 | Ctrl , | Open Settings |
 
@@ -131,7 +137,9 @@ On macOS, Ctrl is ⌘ throughout.
 
 - **Apps**, the way your system lists them: `.desktop` files on Linux (Flatpak and Snap included), everything in Start
   on Windows (Store apps too), the Applications folders on macOS. Icons come from the system.
-- **Sums**, typed straight in: `2^10 * 3 + 7`, `15% * 80`, `sqrt 2`, `7 mod 3`. Enter copies the answer.
+- **Sums**, typed straight in: `2^10 * 3 + 7`, `20% of 80`, `80 + 15%`, `30% off 1,250`, `sqrt 2`, `255 in hex`,
+  `5 ft in cm`. Enter copies the answer.
+- **Dates**: `days until 25 dec`, `today + 3 weeks`, `2 days ago`, `days between 1 jan and 1 may`, `in 90 minutes`.
 - **System commands**: Lock Screen, Sleep, Log Out, Restart, Shut Down. The last three ask first.
 - **Web searches and links**: every query ends with "Search Google" and "Search DuckDuckGo" (add your own), and
   something that looks like a link, like `github.com/rust-lang`, can be opened directly.
@@ -141,7 +149,8 @@ On macOS, Ctrl is ⌘ throughout.
 - **Quicklinks**: your own links in config.toml. Give one a keyword and `{query}`, and `gh devatloam/tendril` opens
   that repository; leave the keyword out and it's a bookmark you search for by name. Folders work as well as web
   addresses.
-- **Clipboard history**: "Clipboard History" lists the text you've copied, newest first, and narrows as you type.
+- **Clipboard history**: "Clipboard History" lists the text and pictures you've copied, newest first, with the selected
+  one shown in full beside the list. Pin what you paste often and it stays at the top, however old it gets.
   Enter pastes it into the window you were in (Ctrl Enter only copies it); Ctrl K deletes one or clears them all. On X11
   and Windows Tendril hears about each copy as it happens, without polling; on macOS and Wayland it reads the clipboard
   when it opens, so you get your latest copy rather than every one in between, and Enter copies rather than pastes.
@@ -149,6 +158,14 @@ On macOS, Ctrl is ⌘ throughout.
   Kept in `clipboard.json` beside usage.toml, readable only by you; turning it off deletes it.
 - **Switch Windows**: every open window, most recently used first. Enter brings it forward, Ctrl K closes it. X11 and
   Windows; macOS only shows other apps' windows to apps with the Screen Recording permission, and Wayland doesn't at all.
+- **Arrange Window**: puts the window you were in on a half, quarter or third of its screen, in the middle, or on the
+  next screen. The same half again makes it two thirds, then one third. "Restore" puts it back. Give the ones you use a
+  shortcut and they work without opening Tendril. X11 and Windows.
+- **Emoji**: every emoji in a grid, found by name or by what people call it ("lol", "thanks"). Enter pastes it into the
+  window you were in. The ones you use most come first, and Appearance sets their skin tone.
+- **Script commands**: your own scripts, run by name. "Create Script Command" makes one to start from; see below.
+- **Shortcuts for anything**: Ctrl K → Set Shortcut on an app, command, script, quicklink or snippet, and those keys run
+  it from anywhere.
 - **Windows Settings pages** (on Windows): "bluetooth", "display", "default apps", "windows update" and about thirty
   more open that page of the Settings app.
 - **Favourites**: what you open most shows before you type. Pin anything there yourself with Ctrl K → Add to
@@ -173,6 +190,24 @@ glow. When something works, like copying an answer, they hop twice. "About Tendr
 Tendril remembers what you pick for what you type, so if `f` once led you to Firefox, `f` puts Firefox first next time.
 That's kept in `usage.toml` on your computer and nowhere else. Ctrl K → Reset Ranking forgets an item.
 
+## Script commands
+
+Scripts live in `scripts` beside config.toml ("Open Scripts Folder" shows it), and say what they are in comments at the
+top. The comments are the ones Raycast uses, so scripts written for it work here too, as long as your system can run them:
+
+```bash
+#!/bin/bash
+# @raycast.schemaVersion 1
+# @raycast.title Say Hi
+# @raycast.mode compact
+# @raycast.icon 👋
+# @raycast.argument1 { "type": "text", "placeholder": "Who to" }
+echo "Hi, $1"
+```
+
+`mode` is `silent` (Tendril closes and only speaks up if it fails), `compact` (the last line, in the bar) or `fullOutput`.
+Arguments can be `text`, `password` or `dropdown`, and `needsConfirmation true` asks before it runs.
+
 ## First run
 
 The first time it opens, Tendril walks you through five short steps: a welcome, the shortcut that opens it (press the
@@ -183,7 +218,7 @@ from the first step. "Set Up Tendril" runs it again.
 
 "Settings" (or Ctrl , in the launcher, `tendril settings`, or the tray icon on Windows) opens a Settings window with
 pages down the side: General (the shortcut, starting, updates), Appearance (themes, see-through, layout), Search
-(search engines, quicklinks and aliases), Snippets, Files, Privacy and About. Settings are saved to config.toml the
+(search engines, quicklinks, aliases and shortcuts), Snippets, Files, Privacy and About. Settings are saved to config.toml the
 moment they change; an engine, quicklink or snippet when you press Save. The box at the top finds a setting on any page.
 "Open Settings File" opens that file itself.
 
@@ -203,6 +238,7 @@ or ← →, shows straight away and is saved to config.toml:
 | Blur type | Windows: Acrylic (blurs what's behind), Mica and Mica Alt (tinted by your wallpaper, Windows 11), Blur (Windows 10). macOS: HUD, Popover, Sidebar, Menu, Under window. Not on Linux, where the compositor decides |
 | Opacity | 60 to 100%, while blurred |
 | Glow | Still, drifting, or off. Off to start with on Windows |
+| Emoji skin tone | The emoji picker's |
 | Gradient line | Under the search field. Off to start with on Windows, which has its own look |
 | Size | Regular, or compact: narrower, shorter rows, as tall as its results, no bottom bar |
 | Details pane | The selected item's details beside the list |
@@ -264,6 +300,11 @@ url = "https://github.com/{raw}"     # {raw} as typed, {query} made safe for a U
 [[quicklink]]
 name = "Projects"
 url = "~/Projects"
+
+[[shortcut]]                         # Ctrl K → Set Shortcut writes these
+keys = "Ctrl+Alt+ArrowLeft"
+id = "cmd:arrange:left-half"
+name = "Left Half"
 ```
 
 ## Building
@@ -333,7 +374,9 @@ src/
   search.rs      what you typed → calculator, ranked matches, fallbacks
   catalog.rs     the item model, and Tendril's own commands
   apps/          finding and launching apps: linux.rs, windows.rs, macos.rs
-  calc.rs        the arithmetic parser
+  calc.rs        the arithmetic parser; dates.rs questions about dates
+  emoji.rs       the emoji picker's list, and drawing them with the system's font
+  scripts.rs     script commands: reading what they say about themselves, running them
   icons.rs       loading icons on their own thread, scaled to the exact pixels they're shown at
   hotkey.rs      the global key (an X11 grab on Linux; global-hotkey elsewhere)
   ipc.rs         the socket behind `tendril toggle`
@@ -341,6 +384,7 @@ src/
   paths.rs       listing a folder as you type its path
   clipboard.rs   clipboard history: hearing about copies (XFixes, a Windows listener), keeping them, pasting
   switcher.rs    open windows: listing, bringing forward, closing
+  arrange.rs     moving a window to a half, a third, another screen
   browser.rs     which browser is the default, for its icon
   sites.rs       fetching and keeping quicklinks' site icons
   settings.rs    the Settings window (ui/settings.slint)
@@ -376,8 +420,8 @@ typing fast, clicking away, starting it again, the Settings window, and installi
 passes clippy, but hasn't been run on a Mac yet, so expect rough edges there: the blur materials, open at login, and app
 icons read from `.icns` files.
 
-Switch Windows works on X11 and Windows. Not done yet: file search beyond typing a path, snippets, extensions, a tray
-icon on Linux and macOS, switching windows on macOS.
+Switch Windows and Arrange Window work on X11 and Windows. Not done yet: extensions, a tray icon on Linux and macOS,
+switching and arranging windows on macOS.
 
 ## The mark
 

@@ -42,7 +42,7 @@ enum KeptIcon {
 }
 
 pub fn cache_path() -> PathBuf {
-    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("tendril").join("apps.json")
+    crate::data::dir(dirs::cache_dir()).join("apps.json")
 }
 
 /// The apps found last time, or nothing.

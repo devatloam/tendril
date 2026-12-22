@@ -3,7 +3,7 @@ import "../fonts/Geist-Medium.ttf";
 import "../fonts/Geist-SemiBold.ttf";
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Row, Fact, Detail, ActionRow, Keycap, RowIcon, SectionRow, ItemRow, TileCell, DetailPane, CalcRow, ActionPanel, ConfirmDialog } from "parts.slint";
+import { Row, Fact, Detail, ActionRow, Keycap, RowIcon, SectionRow, ItemRow, TileCell, DetailPane, ClipPane, CalcRow, ActionPanel, ConfirmDialog } from "parts.slint";
 import { Tumble, Glow, Sweep, Spectrum } from "motion.slint";
 
 export { Theme, Row, Fact, Detail, ActionRow }
@@ -49,9 +49,9 @@ component Highlight inherits Rectangle {
 
 export component Launcher inherits Window {
     title: "Tendril";
-    // Compact: narrower, and only as tall as what it lists.
+    // Compact: narrower, and only as tall as what it lists, or what's open over it.
     width: compact ? 620px : 750px;
-    height: compact ? min(474px, 57px + max(rows-height + 14px, 60px)) : 474px;
+    height: compact ? min(474px, 57px + max(rows-height + 14px, confirm-open ? 200px : actions-open ? 320px : 60px)) : 474px;
     no-frame: frameless;
     always-on-top: true;
     background: see-through ? transparent : Theme.panel;
@@ -81,6 +81,8 @@ export component Launcher inherits Window {
     in property <Detail> detail;
 
     in-out property <string> query;
+    // What's typed is a password a script asked for: shown as dots.
+    in property <bool> secret;
     in property <string> placeholder: "Search for apps and commands…";
 
     // ---- The bar along the bottom. ----
@@ -148,6 +150,11 @@ export component Launcher inherits Window {
     callback complete() -> bool;
     // Ctrl and a digit: true if it opened something.
     callback quick(string) -> bool;
+    // A key with Ctrl, and whether Shift is held: true if the selected item has an action on it.
+    callback act-key(string, bool) -> bool;
+    // How far down the list is, as it scrolls.
+    callback scrolled(length);
+    out property <length> scroll-top: -list.content-y;
     // Ctrl is held down on its own.
     in-out property <bool> ctrl-held;
     // Rows, tiles and the calculator show their Ctrl+number once Ctrl has been held on its own for
@@ -197,6 +204,10 @@ export component Launcher inherits Window {
         list.content-y = 0;
     }
 
+    public function scroll-by(by: length) {
+        list.content-y = clamp(list.content-y - by, min(0px, list.height - list.content-height), 0px);
+    }
+
     function reveal() {
         if selected < 0 || selected >= rows.length {
             return;
@@ -212,7 +223,7 @@ export component Launcher inherits Window {
         reveal();
     }
 
-    property <bool> on-step-row: selected >= 0 && selected < rows.length && (rows[selected].kind == 4 || rows[selected].kind == 5);
+    property <bool> on-step-row: selected >= 0 && selected < rows.length && (rows[selected].kind == 4 || rows[selected].kind == 5 || rows[selected].kind == 8);
     property <bool> side-pane: details && !compact;
     property <length> bar-height: compact ? 0 : 40px;
 
@@ -279,6 +290,10 @@ export component Launcher inherits Window {
                     if e.text == Key.Escape || e.text == Key.Return {
                         root.close-about();
                     }
+                    return accept;
+                }
+                // The selected item's own actions, whether or not the panel is open.
+                if e.modifiers.control && root.act-key(e.text, e.modifiers.shift) {
                     return accept;
                 }
                 // Tab while typing a path: the selected file or folder's name, filled in.
@@ -391,6 +406,7 @@ export component Launcher inherits Window {
                         x: 20px;
                         width: parent.width - 40px - (compact ? 160px : 0);
                         text <=> root.query;
+                        input-type: root.secret ? InputType.password : InputType.text;
                         color: Theme.ink;
                         font-size: compact ? 18px : 17px;
                         vertical-alignment: center;
@@ -468,14 +484,17 @@ export component Launcher inherits Window {
                             y: 0;
                             width: parent.width - 16px;
                             content-height: root.rows-height + 8px;
+                            changed content-y => {
+                                root.scrolled(-self.content-y);
+                            }
                             // The highlight moves between rows rather than blinking from one to the next,
                             // and takes the next one's shape on the way (a tile to a row, the card to a row).
-                            if root.selected >= 0 && (root.rows[root.selected].kind == 1 || root.rows[root.selected].kind == 2 || root.rows[root.selected].kind == 4 || root.rows[root.selected].kind == 5 || root.rows[root.selected].kind == 6): Highlight {
+                            if root.selected >= 0 && (root.rows[root.selected].kind == 1 || root.rows[root.selected].kind == 2 || root.rows[root.selected].kind == 4 || root.rows[root.selected].kind == 5 || root.rows[root.selected].kind == 6 || root.rows[root.selected].kind == 8): Highlight {
                                 x: root.rows[root.selected].x;
                                 y: root.rows[root.selected].y;
                                 width: root.rows[root.selected].width > 0 ? root.rows[root.selected].width : list.width;
                                 height: root.rows[root.selected].height;
-                                is-row: root.rows[root.selected].kind != 4;
+                                is-row: root.rows[root.selected].kind != 4 && root.rows[root.selected].kind != 8;
                                 animate x, y, width, height {
                                     duration: root.glide ? 110ms : 0ms;
                                     easing: cubic-bezier(0.2, 0, 0, 1);
@@ -504,6 +523,37 @@ export component Launcher inherits Window {
                                     data: row;
                                     selected: i == root.selected;
                                     numbers: root.numbers;
+                                }
+                                // Only the ones in view exist: there can be 1900 of these.
+                                if row.kind == 8 && row.y + row.height > root.scroll-top && row.y < root.scroll-top + list.height: Rectangle {
+                                    Image {
+                                        source: row.icon;
+                                        width: 32px;
+                                        height: 32px;
+                                    }
+
+                                    TouchArea {
+                                        pointer-event(e) => {
+                                            if e.kind == PointerEventKind.move && i != root.selected {
+                                                root.hover(i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                            }
+                                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                                                root.context(i);
+                                            }
+                                        }
+                                        clicked => {
+                                            root.activate(i, false);
+                                        }
+                                    }
+                                }
+                                if row.kind == 9 && row.y + row.height > root.scroll-top && row.y < root.scroll-top + list.height: Text {
+                                    x: 12px;
+                                    width: parent.width - 24px;
+                                    text: row.title;
+                                    color: Theme.ink-2;
+                                    font-size: 12px;
+                                    font-family: Theme.fluent ? "Consolas" : "monospace";
+                                    vertical-alignment: center;
                                 }
                                 // Nothing matched: the shapes hop once on a still glow.
                                 if row.kind == 3: Rectangle {
@@ -659,7 +709,12 @@ export component Launcher inherits Window {
                         width: 1px;
                         background: Theme.line;
                     }
-                    if side-pane: DetailPane {
+                    if side-pane && !root.detail.clip: DetailPane {
+                        horizontal-stretch: 1;
+                        visible: root.detail.title != "";
+                        detail: root.detail;
+                    }
+                    if side-pane && root.detail.clip: ClipPane {
                         horizontal-stretch: 1;
                         detail: root.detail;
                     }

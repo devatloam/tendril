@@ -30,12 +30,12 @@ static FETCHING: AtomicBool = AtomicBool::new(false);
 static KNOWN: Mutex<Option<HashMap<String, PathBuf>>> = Mutex::new(None);
 
 pub fn dir() -> PathBuf {
-    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("tendril").join("site-icons")
+    crate::data::dir(dirs::cache_dir()).join("site-icons")
 }
 
 /// Where 0.2 and earlier kept them, at 64px. Cleared once, so they're fetched again sharper.
 fn old_dir() -> PathBuf {
-    dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("tendril").join("sites")
+    crate::data::dir(dirs::cache_dir()).join("sites")
 }
 
 fn with_known<T>(f: impl FnOnce(&mut HashMap<String, PathBuf>) -> T) -> T {
